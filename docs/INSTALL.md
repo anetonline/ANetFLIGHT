@@ -142,7 +142,13 @@ calendar, so every BBS on the hub flies the same one on the same day.
   CP437...). Callers without ANSI are told so and can still choose to try.
 - ANetFLIGHT sends only the screen cells that change. In 16 colors that is
   usually 10-25 KB/s while flying at 12.5 frames a second; 256 colors about
-  30 KB/s, 24-bit and HD 60-80 KB/s. Far less in the menus.
+  30 KB/s, 24-bit 60-80 KB/s, HD 100-220 KB/s. Far less in the menus. HD
+  adjusts itself: a slow line gets softer pictures and fewer of them (about
+  7 a second at 45 KB/s), never a backlog.
+- HD draws and compresses each picture on the BBS machine: expect about
+  half of one processor core, and up to 60 MB of memory, per HD caller in
+  flight. A machine that can't keep up drops to half-size pictures by
+  itself. The other displays cost next to nothing.
 - SyncTERM callers get more: 256 and 24-bit color, HD graphics (SyncTERM
   2.0), sound and music. The door asks the terminal what it can do and sends
   these only to a terminal that says yes; every other terminal gets plain

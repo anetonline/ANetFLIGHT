@@ -1,0 +1,9 @@
+A trimmed copy of libjxl-tiny (https://github.com/libjxl/libjxl-tiny, commit
+8eae18172059d54f5c734ca814f23b96eebff859, BSD 3-clause) and the parts of
+Highway (https://github.com/google/highway, commit
+7f2e26854086fba4255220fd6c77e9141f1f87cc, Apache 2.0) it needs.
+
+ANetFLIGHT uses it to send the HD view to SyncTERM as JPEG XL pictures.
+Changes: encoder/base/data_parallel.h is a serial version (no threads);
+encoder/enc_file.cc labels the picture as 8-bit sRGB; the
+command line tool, file reader, tests and build files are left out.

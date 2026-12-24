@@ -14,8 +14,8 @@ standard drop file), on Linux, Raspberry Pi and Windows.
   coastline, clouds, fog, rain, runway lights and a PAPI; or from the
   side, with the glide path drawn in for you. Both are drawn in CP437
   half-blocks at 12.5 frames a second, in 16, 256 or 24-bit color, and in
-  **HD** on SyncTERM 2.0: a panel of real gauges, the cowling ahead of you,
-  and the aircraft in detail.
+  **HD** on SyncTERM 2.0: the view as a real 640x272 picture, a panel of
+  real gauges, the cowling ahead of you, and the aircraft in detail.
 - **Sound** on SyncTERM: the engine, wind, tires, flaps, gear, the stall
   horn, and three original pieces of music.
 - **Five airfields** and **three aircraft**: the Pipit 150 trainer, the
@@ -38,6 +38,12 @@ standard drop file), on Linux, Raspberry Pi and Windows.
   sun in it, soft clouds with gray bases, and haze that fades the distance
   instead of a wall of fog. The side view and the title are in color too.
   The 16-color look is unchanged.
+- **HD scenery** on SyncTERM 2.0: outside, every screen pixel is drawn, not
+  half a character. Hedgerows, crops, woods, villages, surf, marked and
+  numbered runways, hills in sun and shade, and proper clouds.
+- The PAPI and the threshold lights showed for the wrong end of the runway:
+  on the right, and red on a perfect approach. They are now on the left,
+  two white and two red on the glide path, with a green threshold.
 - **HD** on SyncTERM 2.0: the panel becomes a row of real gauges -
   airspeed with your aircraft's own arcs, attitude, altimeter, climb, a
   compass that points to your runway, the approach needles and RPM - with

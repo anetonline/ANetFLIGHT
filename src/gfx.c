@@ -42,6 +42,13 @@ static HdBlit g_hb[MAXHD];
 void gfx_set_hd(int on) { g_hd = !!on; g_nhb = 0; }
 int  gfx_hd(void) { return g_hd; }
 
+static int g_scene = 0, g_pic_zoom = 1;
+static const uint8_t *g_pic = NULL;
+static size_t g_picn = 0;
+void gfx_set_scene(int on) { g_scene = !!on; g_pic = NULL; }
+int  gfx_scene_on(void) { return g_scene; }
+void gfx_picture(const uint8_t *jxl, size_t size, int zoom) { g_pic = jxl; g_picn = size; g_pic_zoom = zoom; }
+
 void gfx_hd_add(int id, int X, int Y, int zoom, int flip)
 {
     const HdRect *r = &g_hd_rect[id];
@@ -116,6 +123,19 @@ void gfx_resolve_rows(int first_row, int px_rows)
 {
     int x, r, i, ice = scr_ice_ok(), rich = term_256();
     if (px_rows > PX_H) px_rows = PX_H;
+    if (g_pic) {
+        scr_fill(1, first_row, PX_W, px_rows / 2, ' ', ATTR(GRAY, BLACK));
+        term_blit_clear();
+        term_picture(g_pic, g_picn, first_row, px_rows / 2, g_pic_zoom);
+        g_pic = NULL;
+        for (i = 0; i < g_nhb; i++) {
+            const HdBlit *h = &g_hb[i];
+            scr_blit(h->dx, h->dy + (first_row - 1) * 16, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
+        }
+        g_nhb = 0;
+        return;
+    }
+    term_picture_off();
     for (r = 0; r < px_rows / 2; r++) {
         for (x = 0; x < PX_W; x++) {
             Color tc = g_px[r * 2][x], bc = g_px[r * 2 + 1][x];

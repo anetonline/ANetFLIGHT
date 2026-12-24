@@ -45,6 +45,7 @@ double vnoise(double x, double y)
 }
 
 static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+static double smooth01(double a, double b, double v) { v = clamp01((v - a) / (b - a)); return v * v * (3 - 2 * v); }
 
 /* ------------------------------------------------------------------ */
 /*  runways                                                            */
@@ -77,10 +78,16 @@ void runway_local(const RunwayEnd *e, double x, double y, double *along, double 
 static double runway_dist(int ap, double x, double y, double *along, double *across)
 {
     const Airport *a = &g_ap[ap];
-    double h = a->hdg * DEG, dx = x - a->x, dy = y - a->y;
-    double al = dx * sin(h) + dy * cos(h), ac = dx * cos(h) - dy * sin(h);
-    double ox = al < 0 ? -al : al > a->len ? al - a->len : 0;
-    double oy = fabs(ac) > a->wid / 2 ? fabs(ac) - a->wid / 2 : 0;
+    static double sn[AIRPORT_COUNT], cs[AIRPORT_COUNT], built;
+    double dx = x - a->x, dy = y - a->y, al, ac, ox, oy;
+    if (built == 0) {
+        int i;
+        for (i = 0; i < AIRPORT_COUNT; i++) { sn[i] = sin(g_ap[i].hdg * DEG); cs[i] = cos(g_ap[i].hdg * DEG); }
+        built = 1;
+    }
+    al = dx * sn[ap] + dy * cs[ap]; ac = dx * cs[ap] - dy * sn[ap];
+    ox = al < 0 ? -al : al > a->len ? al - a->len : 0;
+    oy = fabs(ac) > a->wid / 2 ? fabs(ac) - a->wid / 2 : 0;
     if (along) *along = al;
     if (across) *across = ac;
     return sqrt(ox * ox + oy * oy);
@@ -352,6 +359,232 @@ uint32_t ground_rgb(double x, double y, double dist, int night, double t)
         k *= 0.55 + 0.75 * fmax(0.0, lit);
     }
     return scale(c, k);
+}
+
+/* ------------------------------------------------------------------ */
+/*  close detail (the HD view)                                         */
+/* ------------------------------------------------------------------ */
+/* how much of a feature `size` meters across shows at px meters a spot */
+static double shows(double size, double px) { return clamp01(2.0 - px / (size * 0.45)); }
+static void put3(float c[3], double r, double g, double b) { c[0] = (float)r; c[1] = (float)g; c[2] = (float)b; }
+static void mul3(float c[3], double k) { c[0] *= (float)k; c[1] *= (float)k; c[2] *= (float)k; }
+static void mix3(float c[3], double r, double g, double b, double t)
+{
+    c[0] += (float)((r - c[0]) * t); c[1] += (float)((g - c[1]) * t); c[2] += (float)((b - c[2]) * t);
+}
+
+/* Round tree crowns, one to a `cell` meter square (chance in 256), lit from
+ * the south-west with a shadow to the north-east.  1: a crown (k its light),
+ * -1: shadow, 0: between them. */
+static int crown(double x, double y, double cell, int chance, double *k)
+{
+    int cx = (int)floor(x / cell), cy = (int)floor(y / cell), i, j, hit = 0;
+    double best = 1.0;
+    for (j = -1; j <= 1; j++) for (i = -1; i <= 1; i++) {
+        uint32_t h = hash2(cx + i + 7919, cy + j - 4409);
+        double r, dx, dy, d;
+        if ((int)(h & 255) >= chance) continue;
+        r = cell * (0.38 + 0.20 * ((h >> 8) & 255) / 255.0);
+        dx = (x - (cx + i + 0.25 + 0.5 * ((h >> 16) & 255) / 255.0) * cell) / r;
+        dy = (y - (cy + j + 0.25 + 0.5 * (h >> 24) / 255.0) * cell) / r;
+        d = dx * dx + dy * dy;
+        if (d < best) { best = d; hit = 1; *k = 1.02 - 0.30 * (dx + dy) - 0.30 * d + 0.14 * (((h >> 12) & 15) / 15.0 - 0.5); }
+        if (!hit) { dx -= 0.75; dy -= 0.75; if (dx * dx + dy * dy < 0.9) hit = -1; }
+    }
+    return hit;
+}
+
+/* 3 x 5 numerals, painted on the runway ends */
+static int numeral(int d, double u, double v)          /* u 0-1 left to right, v 0-1 bottom to top */
+{
+    static const unsigned char ROWS[10][5] = {
+        {7,5,5,5,7}, {2,6,2,2,7}, {7,1,7,4,7}, {7,1,7,1,7}, {5,5,7,1,1}, {7,4,7,1,7}, {7,4,7,5,7}, {7,1,1,2,2}, {7,5,7,5,7}, {7,5,7,1,7} };
+    int col = (int)(u * 3), row = 4 - (int)(v * 5);
+    if (u < 0 || v < 0 || col > 2 || row < 0 || row > 4) return 0;
+    return (ROWS[d][row] >> (2 - col)) & 1;
+}
+
+static void runway_detail(int ap, double x, double y, double px, float c[3])
+{
+    const Airport *a = &g_ap[ap];
+    double al, ac, w = a->wid / 2, end, side, n = vnoise(x / 3.0, y / 3.0);
+    int white = 0, e;
+    runway_dist(ap, x, y, &al, &ac);
+    e = al > a->len / 2;                                /* which end we're nearer, seen landing on it */
+    end = e ? a->len - al : al; side = e ? -ac : ac;
+    if (fabs(ac) > w - 1.2 && fabs(ac) < w - 0.3) white = 1;
+    else if (end > 6 && end < 36 && fabs(ac) < w - 2 && fabs(ac) > 0.8) white = ((int)floor((fabs(ac) - 0.8) / 1.7) & 1) == 0;
+    else if (end > 44 && end < 56) {
+        int num = (int)floor(fmod(a->hdg + (e ? 180 : 0), 360.0) / 10.0 + 0.5);
+        if (!num) num = 36;
+        if (side < 0) white = numeral(num / 10, (side + 5.0) / 4.0, (end - 44) / 12.0);
+        else white = numeral(num % 10, (side - 1.0) / 4.0, (end - 44) / 12.0);
+    } else if (fabs(ac) < 0.45 && end > 66 && fmod(al, 50.0) < 30.0) white = 1;
+    else if (a->len > 700 && end > 300 && end < 345 && fabs(ac) > w * 0.30 && fabs(ac) < w * 0.62) white = 1;
+    {
+        double wear = 1.0 - 0.16 * exp(-(ac / (w * 0.35)) * (ac / (w * 0.35))) * (0.6 + 0.8 * vnoise(al / 60.0, ac / 1.5));
+        double grain = 1.0 + (n - 0.5) * 0.16 * shows(3, px);
+        put3(c, 80 * wear * grain, 82 * wear * grain, 88 * wear * grain);
+        if (fmod(al, 90.0) < 0.5) mul3(c, 0.82);        /* the joints */
+    }
+    if (white) mix3(c, 232, 232, 226, 0.92 - 0.25 * n);
+    else if (end > 60 && end < 420 && fabs(fabs(ac) - w * 0.2) < w * 0.12) mix3(c, 34, 34, 38, 0.35 * vnoise(al / 25.0, ac / 0.7));   /* rubber */
+}
+
+static void field_detail(double x, double y, double px, float c[3])
+{
+    double fx = x / 420.0, fy = y / 300.0, ex, ey, k, hw, d;
+    uint32_t h = hash2((int)floor(fx), (int)floor(fy));
+    const double *cr = CROPS[h % 6];
+    ex = (fx - floor(fx)) * 420.0; ey = (fy - floor(fy)) * 300.0;
+    put3(c, cr[0], cr[1], cr[2]);
+    k = 0.88 + 0.14 * vnoise(x / 90.0, y / 90.0) + 0.10 * vnoise(x / 23.0, y / 23.0) * shows(23, px) + 0.08 * (vnoise(x / 3.1, y / 3.1) - 0.5) * 2 * shows(3.1, px);
+    {   /* rows of crop, and the tracks of the tractor every so often */
+        double v = (h & 0x200) ? ex : ey;
+        k *= 1.0 - 0.13 * shows(5, px) * (0.5 + 0.5 * cos(v * 2 * 3.14159265 / 5.0)) * ((h & 0x100) ? 1.0 : 0.35);
+        if (fmod(v, 36.0) < 1.6) k *= 1.0 - 0.16 * shows(6, px);
+    }
+    mul3(c, k);
+    if (h % 6 == 3 || h % 6 == 2) mix3(c, 120, 150, 70, 0.25 * vnoise(x / 60.0 + 3, y / 60.0));       /* weeds in the stubble */
+    /* a tree here and there in the pastures */
+    if (h % 6 < 2 && px < 12) {
+        double cl;
+        int t = crown(x, y, 34.0, 26, &cl);
+        double a = shows(12, px);
+        if (t > 0) mix3(c, 52 * cl, 96 * cl, 44 * cl, a);
+        else if (t < 0) mix3(c, 34, 62, 30, 0.6 * a);
+    }
+    /* hedgerows: uneven, with a shadow on the side away from the sun */
+    hw = 3.6 + 2.4 * vnoise(x / 11.0, y / 11.0);
+    d = fmin(fmin(ex, 420.0 - ex), fmin(ey, 300.0 - ey));
+    if ((ex < hw * 0.6 || ey < hw * 0.6 || 420.0 - ex < hw * 0.6 || 300.0 - ey < hw * 0.6) && d < 6) {
+        double leaf = 0.78 + 0.5 * vnoise(x / 2.4, y / 2.4) * shows(2.4, px);
+        mix3(c, 50 * leaf, 92 * leaf, 42 * leaf, fmin(1.0, 9.0 / (px + 6.0)));
+    } else if (ex < hw * 0.6 + 4.0 || ey < hw * 0.6 + 4.0) mul3(c, 1.0 - 0.32 * shows(8, px));
+}
+
+static void town_detail(double x, double y, double px, float c[3])
+{
+    double bx = x / 120.0, by = y / 120.0, lx, ly, u, v, a = shows(16, px);
+    uint32_t hb = hash2((int)floor(bx), (int)floor(by)), h;
+    lx = (bx - floor(bx)) * 120.0; ly = (by - floor(by)) * 120.0;
+    put3(c, 128, 124, 112);                                          /* the town from far away */
+    if (lx < 11 || ly < 11) {                                        /* streets: asphalt, pavements, a white line */
+        double s = lx < 11 && ly < 11 ? 5.5 : lx < 11 ? lx : ly;
+        float r[3];
+        put3(r, 84, 85, 90);
+        if (s < 1.6 || s > 9.4) put3(r, 158, 155, 148);
+        else if (fabs(s - 5.5) < 0.3 && fmod(lx < 11 ? ly : lx, 8.0) < 4 && !(lx < 11 && ly < 11)) put3(r, 214, 212, 204);
+        mix3(c, r[0], r[1], r[2], a);
+        return;
+    }
+    if (hb % 6 == 0) {                                               /* a park */
+        double cl;
+        int t = crown(x, y, 13.0, 110, &cl);
+        float g[3];
+        put3(g, 98, 152, 72);
+        mul3(g, 0.92 + 0.16 * vnoise(x / 4.0, y / 4.0));
+        if (t > 0) put3(g, 54 * cl, 102 * cl, 46 * cl); else if (t < 0) mul3(g, 0.66);
+        mix3(c, g[0], g[1], g[2], a);
+        return;
+    }
+    {   /* houses, 4 x 4 to a block, in gardens; or a few big sheds */
+        double lot = hb % 6 == 1 ? 54.5 : 27.25, qx = (lx - 11) / lot, qy = (ly - 11) / lot, hw, hh;
+        static const double ROOF[5][3] = { { 178, 84, 60 }, { 156, 70, 54 }, { 110, 112, 122 }, { 190, 116, 78 }, { 134, 122, 110 } };
+        const double *rf;
+        float g[3];
+        h = hash2((int)floor(bx) * 8 + (int)qx, (int)floor(by) * 8 + (int)qy + 555);
+        u = (qx - floor(qx)) * lot; v = (qy - floor(qy)) * lot;
+        hw = lot * (0.28 + 0.10 * ((h >> 4) & 15) / 15.0); hh = lot * (0.24 + 0.10 * ((h >> 8) & 15) / 15.0);
+        u -= lot / 2; v -= lot / 2;
+        rf = ROOF[h % 5];
+        put3(g, 94, 142, 70);
+        mul3(g, 0.90 + 0.2 * vnoise(x / 3.0, y / 3.0));
+        if (fabs(u) < hw && fabs(v) < hh) {
+            int along = (h >> 12) & 1;
+            double k = (along ? v : u) < 0 ? 1.12 : 0.80;            /* the sunny and the shady slope */
+            if (hb % 6 == 1) { put3(g, 168, 172, 178); k = 0.95 + 0.06 * ((int)floor(u / 3) & 1); }
+            else put3(g, rf[0], rf[1], rf[2]);
+            mul3(g, k);
+        } else if (fabs(u - 4) < hw && fabs(v - 4) < hh) mul3(g, 0.60);   /* its shadow */
+        else {
+            double cl;
+            int t = crown(x, y, 9.0, 40, &cl);
+            if (t > 0) put3(g, 56 * cl, 104 * cl, 46 * cl);
+        }
+        mix3(c, g[0], g[1], g[2], a);
+    }
+}
+
+int ground_detail(double x, double y, double px, float c[3])
+{
+    int ap = 0, s = surface_at(x, y, &ap);
+    double k = 1.0;
+    /* woods and rock have ragged edges, not straight ones */
+    if (s == SURF_FOREST || s == SURF_FIELD || s == SURF_ROCK || (s == SURF_GRASS && y > 4400)) {
+        double j = 90.0 * (vnoise(x / 70.0, y / 70.0) - 0.5) + 26.0 * (vnoise(x / 17.0, y / 17.0) - 0.5) * shows(17, px);
+        int s2 = surface_at(x + j, y + j, NULL);
+        if (s2 == SURF_FOREST || s2 == SURF_FIELD || s2 == SURF_ROCK || s2 == SURF_GRASS) s = s2;
+    }
+    switch (s) {
+        case SURF_WATER: {
+            double off = coast_y(x) - y, b = bay_val(x, y), depth = off > 0 ? fmin(1.0, off / 900.0) : 0.35;
+            if (b < 1.0) depth = fmin(depth > 0.35 ? depth : 1.0, fmin(1.0, (1.0 - b) * 2.0 + 0.10));
+            put3(c, 20 + 34 * (1 - depth), 66 + 72 * (1 - depth), 112 + 40 * (1 - depth));
+            mul3(c, 0.94 + 0.10 * vnoise(x / 140.0, y / 140.0));
+            /* surf along the shore */
+            {
+                double surf = off > 0 && off < 26 ? 1 - off / 26 : 0;
+                if (b < 1.0 && b > 0.985 && off < 0) surf = (b - 0.985) / 0.015;
+                if (surf > 0) mix3(c, 232, 240, 240, surf * smooth01(0.30, 0.62, vnoise(x / 14.0, y / 6.0)));
+            }
+            return 1;
+        }
+        case SURF_BEACH:
+            put3(c, 220, 202, 150);
+            k = 0.92 + 0.10 * vnoise(x / 40.0, y / 40.0) + 0.08 * vnoise(x / 4.0, y / 4.0) * shows(4, px);
+            break;
+        case SURF_GRASS: {
+            double cut = shows(14, px);
+            put3(c, 94, 150, 64);
+            k = 0.93 + 0.09 * vnoise(x / 30.0, y / 30.0) + 0.10 * (vnoise(x / 1.7, y / 1.7) - 0.5) * shows(1.7, px);
+            if (y < 4400) k += 0.035 * cut * (((int)floor(x / 14.0) & 1) ? 1 : -1);          /* mown stripes */
+            else {                                                                                  /* hill pasture: gorse and lone trees */
+                double cl;
+                int t = px < 14 ? crown(x, y, 26.0, 60, &cl) : 0;
+                mix3(c, 150, 146, 78, 0.35 * vnoise(x / 120.0, y / 120.0));
+                if (t > 0) { put3(c, 50 * cl, 94 * cl, 44 * cl); k = 1; } else if (t < 0) k *= 0.72;
+            }
+            break;
+        }
+        case SURF_ROCK: {
+            double n = vnoise(x / 120.0, y / 120.0), m = vnoise(x / 28.0, y / 28.0), f = vnoise(x / 6.0, y / 6.0);
+            put3(c, 136, 126, 112);
+            k = 0.66 + 0.30 * n + 0.22 * m * shows(28, px) + 0.16 * f * shows(6, px);
+            if (m > 0.62) mix3(c, 110, 134, 76, 0.5);
+            break;
+        }
+        case SURF_FOREST: {
+            double n = vnoise(x / 45.0 + 9, y / 45.0), a = shows(11, px), cl = 0;
+            int t = a > 0 ? crown(x, y, 11.0, 235, &cl) : 0;
+            double mean = 0.80 + 0.30 * n, near1 = t > 0 ? cl * (0.92 + 0.3 * n) : 0.42;
+            put3(c, 44, 92, 44);
+            mix3(c, 74, 104, 44, 0.45 * vnoise(x / 210.0, y / 210.0));                       /* oak among the pine */
+            k = mean + (near1 - mean) * a;
+            break;
+        }
+        case SURF_TOWN:   town_detail(x, y, px, c); break;
+        case SURF_RUNWAY: runway_detail(ap, x, y, px, c); break;
+        default:          field_detail(x, y, px, c); break;
+    }
+    if (y > 3500.0) {                                    /* hillsides: lit by the sun, or in shade */
+        double e = px < 12 ? 12 : px;
+        double nx = -(ground_h(x + e, y) - ground_h(x - e, y)) / (2 * e), ny = -(ground_h(x, y + e) - ground_h(x, y - e)) / (2 * e);
+        double lit = (nx * SUN_X + ny * SUN_Y + SUN_Z) / sqrt(nx * nx + ny * ny + 1);
+        k *= 0.50 + 0.88 * fmax(0.0, lit);
+    }
+    mul3(c, k);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */

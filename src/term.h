@@ -60,6 +60,7 @@ typedef struct {
     int jxl;                           /* SyncTERM decodes JPEG XL (Q;JXL): 1 yes */
     char cache[4096];                  /* the last SyncTERM:C;L listing (names, one per line) */
     int cache_replies;
+    int cpr;                           /* cursor position reports received (a count) */
     int midi;                          /* Q;midi: 1 this session can play MIDI */
     int sndfile, flac, wav;            /* Q;libsndfile and its formats: 1 yes */
     int audio_chan, audio_state, audio_events;   /* the last audio channel report, and a count */
@@ -95,6 +96,22 @@ void     term_set_blit(int on, int alpha);   /* alpha: the sheet has its own (JX
 int      term_blit_on(void);
 void     term_blit_clear(void);
 void     scr_blit(int dx, int dy, int sx, int sy, int sw, int sh, int zoom, int flip);
+
+/* A picture behind the text (SyncTERM HD): a JPEG XL that covers text rows
+ * row0 .. row0+rows-1 (1-based) from the left edge, each of its pixels zoom
+ * screen pixels.  The next scr_flush() draws it, then the sprites registered
+ * over it (scr_blit), then whatever text stands in those rows; blank cells
+ * there stay picture.  scr_clear() or term_picture_off() gives the rows back to
+ * the text. */
+void     term_picture(const uint8_t *jxl, size_t size, int row0, int rows, int zoom);
+void     term_picture_off(void);
+/* Pictures the terminal has not answered for yet: each is followed by a
+ * cursor position query, whose reply says it has been drawn.  _ready: is it
+ * time for another?  A few may be under way at once on a long but quick
+ * road; a slow one gets fewer.  _lag: how much longer than the quickest
+ * answer the last ones took, ms (smoothed): the queue on the line. */
+int      term_picture_ready(void);
+int      term_picture_lag(void);
 
 int      term_key(int wait_ms);        /* KEY_NONE on timeout */
 int      term_dir(int k);              /* arrow keys -> KEY_UP.., anything else 0 */

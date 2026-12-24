@@ -110,8 +110,9 @@ Press **C** on the title screen or in flight to change the display.
 ## Slow connection?
 
 16 colors sends the least: about 10 KB/s while flying. 256 colors is about
-three times that, 24-bit and HD seven or eight times (60-80 KB/s), because
-every shade of the sky and the haze is its own color.
+three times that and 24-bit seven or eight times (60-80 KB/s), because
+every shade of the sky and the haze is its own color. HD sends whole pictures: usually 100-220 KB/s,
+and on a slower line it sends softer pictures, and fewer, by itself.
 
 ## Landing
 

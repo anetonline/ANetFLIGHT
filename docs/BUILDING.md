@@ -1,6 +1,7 @@
 # Building ANetFLIGHT
 
-ANetFLIGHT is C99 with CMake. OpenDoors is vendored in
+ANetFLIGHT is C99 with CMake, plus a small C++ JPEG XL encoder for the HD
+view (`third_party/jxl_tiny`, see its `README.anetflight`). OpenDoors is vendored in
 `third_party/OpenDoors` (an unmodified copy of
 https://github.com/RealDeuce/OpenDoors, commit `bdf152b`, 6.4.0 and later)
 and built as part of the project. Earlier versions patched OpenDoors so
@@ -15,9 +16,9 @@ Enter worked with one press over telnet; OpenDoors now does that itself.
 compiler isn't installed); `make_release.sh` strips and packages them, with
 the docs, into `releases/anetflight_v1.1.0/`, plus a source archive.
 
-Compilers used: `gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`,
+Compilers used, each with its C++ twin (`g++`): `gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`,
 `i686-w64-mingw32-gcc` (Debian/Ubuntu packages `gcc`,
-`gcc-aarch64-linux-gnu`, `gcc-mingw-w64`).
+`g++`, `g++-aarch64-linux-gnu`, `g++-mingw-w64`).
 
 ## One target at a time
 
@@ -77,6 +78,8 @@ ignore them:
 | `src/world.c` | the Saltwind Coast: terrain, coast, islands, towns, airfields, runway markings, lights |
 | `src/view.c` | the cockpit view (ray-cast ground, clouds, fog, lights, PAPI) and the side view, in 16 colors and in full color |
 | `src/pilot.c` | pilots, ranks, unlocks, leaderboards |
+| `src/scene.c` | the HD view: both views as full pictures, with the painted ground and height caches |
+| `src/pic.cc` | RGB pixels to JPEG XL (`third_party/jxl_tiny`) |
 | `src/gfx.c` | 80x34 half-block pixel buffer (any color), the HD sprite queue, the 5x7 font |
 | `src/ibbs.c` | InterBBS: score outbox, cached boards, `--enroll` / `--sync` (curl on Linux, WinHTTP on Windows), HMAC signing |
 | `src/sha256.h` | SHA-256 / HMAC-SHA-256 (from PUMPKO) |

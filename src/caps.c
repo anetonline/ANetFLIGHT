@@ -153,12 +153,12 @@ static int apc_b64(const char *verb, const unsigned char *data, unsigned size)
 }
 
 /* is `name` in this BBS's cache?  1 yes, 0 no, -1 no answer */
-static int cached(const char *name)
+static int cached(const char *name, int wait_ms)
 {
     char q[96];
     snprintf(q, sizeof q, APC "C;L;%s" ST, name);
     term_ctl(q);
-    if (!list_wait(2500)) return -1;
+    if (!list_wait(wait_ms)) return -1;
     {
         const char *p = g_caps.cache;
         size_t n = strlen(name);
@@ -176,7 +176,7 @@ static int store(const char *name, const unsigned char *data, unsigned size)
 {
     char verb[96];
     snprintf(verb, sizeof verb, "C;S;%s;", name);
-    return apc_b64(verb, data, size) && cached(name) == 1;
+    return apc_b64(verb, data, size) && cached(name, 60000) == 1;        /* the answer comes after the whole upload: allow for a slow line */
 }
 
 /* The sheet goes into this BBS's SyncTERM cache once (the name carries a
@@ -189,7 +189,7 @@ static int hd_prepare(void)
     char t[128];
     if (s_hd_ready) return 1;
     if (s_hd_failed) return 0;
-    ok = alpha ? cached(HD_JXL_FILE) == 1 : cached(HD_PPM_FILE) == 1 && cached(HD_PBM_FILE) == 1;
+    ok = alpha ? cached(HD_JXL_FILE, 2500) == 1 : cached(HD_PPM_FILE, 2500) == 1 && cached(HD_PBM_FILE, 2500) == 1;
     if (!ok) {
         unsigned kb = (alpha ? HD_JXL_SIZE : HD_PPM_SIZE + HD_PBM_SIZE) * 4 / 3 / 1024 + 1;
         char line[80];
@@ -220,6 +220,7 @@ void caps_set_color(int pref)
     term_set_depth(d);
     term_set_blit(s_hd, s_hd && g_caps.jxl == 1);
     gfx_set_hd(s_hd);
+    gfx_set_scene(s_hd && g_caps.jxl == 1);          /* the view itself as a picture, where it decodes JPEG XL */
 }
 
 int caps_next_color(void)

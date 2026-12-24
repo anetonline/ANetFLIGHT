@@ -47,6 +47,11 @@ uint8_t ground_color(double x, double y, double dist, int night, double t);
 /* the same in full color (an RGB Color, term.h), before any haze: fields,
  * hedges, roofs, sand, sunlit and shaded hillsides */
 uint32_t ground_rgb(double x, double y, double dist, int night, double t);
+/* The same ground in close detail, for the HD view: furrows, hedges, tree
+ * crowns, roofs, sand and foam.  px: the size in meters of the spot being
+ * colored; anything finer fades out.  c: 0-255 each, daylight, sunlit and
+ * shaded.  Returns 1 for water (the waves are the caller's). */
+int ground_detail(double x, double y, double px, float c[3]);
 /* the sun: a unit vector toward it (from the south-west, fairly low) */
 extern const double SUN_X, SUN_Y, SUN_Z;
 

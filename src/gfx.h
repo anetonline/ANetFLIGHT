@@ -33,6 +33,12 @@ void gfx_resolve_rows(int first_row, int px_rows);   /* only the top px_rows (ev
  * mirrored if `flip`; gfx_resolve() pastes the queue and empties it.
  * Sprites are drawn in the order queued, over everything in the view. */
 void gfx_set_hd(int on);
+/* The whole view as a picture (scene.h) behind the sprites: gfx_scene_on()
+ * says the terminal can; gfx_picture() hands this frame's to the next
+ * gfx_resolve(), which then ignores the pixel buffer. */
+void gfx_set_scene(int on);
+int  gfx_scene_on(void);
+void gfx_picture(const uint8_t *jxl, size_t size, int zoom);
 int  gfx_hd(void);
 void gfx_hd_add(int id, int X, int Y, int zoom, int flip);
 /* Outside the view (the panel, menus): straight to the screen, at screen

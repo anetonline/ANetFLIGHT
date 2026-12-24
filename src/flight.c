@@ -603,6 +603,7 @@ static void headline(FlightResult *r)
 /* ------------------------------------------------------------------ */
 static int ask(const char *q)
 {
+    scr_fill(20, 8, 40, 5, ' ', ATTR(WHITE, BLUE));
     scr_box(20, 8, 40, 5, ATTR(WHITE, BLUE), NULL);
     scr_center(10, q, ATTR(YELLOW, BLUE));
     scr_flush();
@@ -681,6 +682,7 @@ static int read_keys(Flight *f)
                 break;
             case 'P':
                 snd_flight_off();
+                scr_fill(25, 8, 30, 5, ' ', ATTR(WHITE, BLUE));
                 scr_box(25, 8, 30, 5, ATTR(WHITE, BLUE), NULL);
                 scr_center(10, "Paused - any key", ATTR(YELLOW, BLUE));
                 scr_flush();
@@ -838,7 +840,9 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
                     s->gamma / DEG, s->thr, s->flaps, s->on_ground, g_ap[f->tgt.ap].code, f->tgt.num, along, across, f->ap_est);
             fflush(lf);
         }
-        if (!fast || f->frames % 25 == 0) {
+        /* HD pictures: a line (or a terminal) that is behind gets fewer of
+         * them, never a queue of old ones */
+        if (fast ? f->frames % 25 == 0 : term_picture_ready()) {
             if (f->view) view_side(s, &f->w, f->have_tgt ? &f->tgt : NULL, s->t);
             else view_cockpit(s, &f->w, f->hud, s->t);
             gfx_resolve(2);

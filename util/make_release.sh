@@ -20,6 +20,8 @@ package() {
     cp docs/*.md "$out/docs/"
     cp README.md FILE_ID.DIZ "$out/"
     cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
+    cp third_party/jxl_tiny/LICENSE "$out/docs/JXL-TINY-LICENSE.txt"
+    cp third_party/jxl_tiny/HIGHWAY-LICENSE "$out/docs/HIGHWAY-LICENSE.txt"
     ( cd "$REL" && case "$ext" in
         tar.gz) tar -czf "$pkg.tar.gz" "$pkg" ;;
         zip)    zip -qr "$pkg.zip" "$pkg" ;;

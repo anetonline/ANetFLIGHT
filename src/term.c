@@ -5,6 +5,7 @@
 #endif
 #include "OpenDoor.h"
 #include "term.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -229,6 +230,7 @@ static void sgr_to(int64_t from, int64_t to, char *buf)
 void scr_clear(uint8_t attr)
 {
     int x, y;
+    term_picture_off();
     term_blit_clear();
     for (y = 0; y < SCR_H; y++)
         for (x = 0; x < SCR_W; x++) { g_back[y][x].ch = ' '; g_back[y][x].fg = attr & 15; g_back[y][x].bg = attr >> 4; }
@@ -313,6 +315,17 @@ typedef struct {
 } Blit;
 static Blit g_new[MAXBLIT], g_shown[MAXBLIT];
 static int  g_nnew = 0, g_nshown = 0, g_blit = 0, g_alpha = 0, g_nsnap = 0;
+/* the picture behind the text (term_picture) */
+static const uint8_t *g_pic;                  /* this frame's, NULL: none new */
+static size_t g_picn = 0;
+static int  g_pic_r0 = 0, g_pic_r1 = -1, g_pic_zoom = 1;    /* its rows, 0-based, inclusive */
+static int  g_pic_up = 0;                     /* those rows show a picture */
+static Blit g_over[MAXBLIT];                  /* sprites on it */
+static int  g_nover = 0;
+#define MAXSENT 16
+static uint64_t g_sent[MAXSENT];              /* when each unanswered one went out, oldest first */
+static int  g_nsent = 0, g_cpr0 = 0, g_lag = 0, g_quick = -1;    /* smoothed, and the quickest, answer in ms */
+static int  g_noreply = 0;                     /* this terminal (or the road to it) never answers: stop waiting */
 static Cell g_snap[SNAPCELLS];
 static unsigned char g_redo[SCR_H][SCR_W];    /* send again: a sprite is pasted over it */
 static unsigned char g_draw[MAXBLIT];
@@ -326,7 +339,45 @@ void term_set_blit(int on, int alpha)
     scr_invalidate();
 }
 int term_blit_on(void) { return g_blit; }
-void term_blit_clear(void) { g_nnew = 0; g_nsnap = 0; }
+void term_blit_clear(void) { g_nnew = 0; g_nsnap = 0; g_nover = 0; }
+
+void term_picture(const uint8_t *jxl, size_t size, int row0, int rows, int zoom)
+{
+    if (!g_blit || !jxl || !size) return;
+    g_pic = jxl; g_picn = size;
+    g_pic_r0 = row0 - 1; g_pic_r1 = row0 + rows - 2; g_pic_zoom = zoom;
+    g_nover = 0;
+}
+
+/* the rows are text again: nothing is known about what they show */
+void term_picture_off(void)
+{
+    int r, c;
+    if (g_pic_up) for (r = g_pic_r0; r <= g_pic_r1; r++) for (c = 0; c < SCR_W; c++) { g_front[r][c].ch = 0; g_front[r][c].key = -1; }
+    g_pic = NULL; g_pic_up = 0; g_nover = 0;
+}
+
+int term_picture_ready(void)
+{
+    uint64_t now = term_now();
+    while (g_nsent && g_caps.cpr != g_cpr0) {
+        int ms = (int)(now - g_sent[0]);
+        g_lag = g_lag ? (g_lag * 3 + ms) / 4 : ms;
+        if (g_quick < 0 || ms < g_quick) g_quick = ms;
+        g_cpr0++;
+        memmove(g_sent, g_sent + 1, sizeof g_sent[0] * (size_t)--g_nsent);
+    }
+    if (!g_nsent) g_cpr0 = g_caps.cpr;
+    else if (now - g_sent[0] > 4000) {         /* a lost reply must not stop the game */
+        if (!g_caps.cpr) g_noreply = 1;
+        g_nsent = 0;
+    }
+    return g_nsent < 2 + (g_quick > 0 ? (g_quick > 800 ? 10 : g_quick / 80) : 0);
+}
+int term_picture_lag(void) { return g_quick < 0 ? 0 : g_lag - g_quick; }
+
+static int in_picture(int r) { return (g_pic || g_pic_up) && r >= g_pic_r0 && r <= g_pic_r1; }
+static int blank(const Cell *c) { return c->ch == ' ' && c->bg == BLACK; }
 
 void scr_blit(int dx, int dy, int sx, int sy, int sw, int sh, int zoom, int flip)
 {
@@ -341,6 +392,10 @@ void scr_blit(int dx, int dy, int sx, int sy, int sw, int sh, int zoom, int flip
     b->r0 = dy < 0 ? 0 : dy / CH;
     b->c1 = (dx + b->w - 1) / CW; if (b->c1 >= SCR_W) b->c1 = SCR_W - 1;
     b->r1 = (dy + b->h - 1) / CH; if (b->r1 >= SCR_H) b->r1 = SCR_H - 1;
+    if (g_pic && in_picture(b->r0)) {                 /* on the picture: drawn with it, every time */
+        if (g_nover < MAXBLIT) g_over[g_nover++] = *b;
+        return;
+    }
     n = (b->c1 - b->c0 + 1) * (b->r1 - b->r0 + 1);
     if (g_nsnap + n > SNAPCELLS) return;
     b->snap = g_nsnap;
@@ -439,6 +494,45 @@ static void blit_paste(void)
     if (g_nctl) { g_ctl[g_nctl] = 0; term_ctl(g_ctl); g_nctl = 0; }
 }
 
+/* Before the text: the picture, its sprites, and a query whose answer tells
+ * when the terminal has drawn them. */
+static void picture_out(void)
+{
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static char *buf;
+    static size_t cap;
+    size_t need = g_picn / 3 * 4 + 256, i, o;
+    int r, c, k;
+    if (need > cap) {
+        char *p = (char *)realloc(buf, need * 2);
+        if (!p) { g_pic = NULL; return; }
+        buf = p; cap = need * 2;
+    }
+    o = (size_t)sprintf(buf, "\x1b_SyncTERM:C;DrawJXLBlob;DX=0;DY=%d;ZX=%d;ZY=%d;", g_pic_r0 * CH, g_pic_zoom, g_pic_zoom);
+    for (i = 0; i + 2 < g_picn; i += 3) {
+        uint32_t v = ((uint32_t)g_pic[i] << 16) | ((uint32_t)g_pic[i + 1] << 8) | g_pic[i + 2];
+        buf[o++] = T[v >> 18]; buf[o++] = T[(v >> 12) & 63]; buf[o++] = T[(v >> 6) & 63]; buf[o++] = T[v & 63];
+    }
+    if (g_picn - i) {
+        uint32_t v = ((uint32_t)g_pic[i] << 16) | (g_picn - i == 2 ? (uint32_t)g_pic[i + 1] << 8 : 0);
+        buf[o++] = T[v >> 18]; buf[o++] = T[(v >> 12) & 63]; buf[o++] = g_picn - i == 2 ? T[(v >> 6) & 63] : '='; buf[o++] = '=';
+    }
+    strcpy(buf + o, "\x1b\\");
+    term_ctl(buf);
+    for (k = 0; k < g_nover; k++) { const Blit *b = &g_over[k]; paste(b, b->sx, b->sy, b->sw, b->sh, b->dx, b->dy); }
+    if (g_nctl) { g_ctl[g_nctl] = 0; term_ctl(g_ctl); g_nctl = 0; }
+    if (!g_nsent) g_cpr0 = g_caps.cpr;
+    if (g_nsent < MAXSENT && !g_noreply) { term_ctl("\x1b[6n"); g_sent[g_nsent++] = term_now(); }
+    /* the picture covered these rows: blank cells are done, text goes again */
+    for (r = g_pic_r0; r <= g_pic_r1; r++) for (c = 0; c < SCR_W; c++) {
+        const Cell *b = &g_back[r][c];
+        g_front[r][c].ch = blank(b) ? b->ch : 0;
+        g_front[r][c].key = blank(b) ? look(b->fg, b->bg) : -1;
+        g_front[r][c].fg = b->fg; g_front[r][c].bg = b->bg;
+    }
+    g_pic = NULL; g_pic_up = 1;
+}
+
 void scr_flush(void)
 {
     int x, y, cx = t_x, cy = t_y;
@@ -449,20 +543,23 @@ void scr_flush(void)
     unsigned long sends = g_sends;
     if (g_sync) out_str("\x1b[?2026h");              /* the frame appears all at once */
     start = g_outlen;
-    if (sprites) blit_plan();
-    else memset(g_redo, 0, sizeof g_redo);
     if (!g_front_valid) {
         out_str("\x1b[0m\x1b[2J\x1b[H");
         cur = 7; cx = 0; cy = 0;
         for (y = 0; y < SCR_H; y++) for (x = 0; x < SCR_W; x++) { g_front[y][x].ch = ' '; g_front[y][x].key = -1; }
         g_front_valid = 1;
+        g_pic_up = 0;
     }
+    if (g_pic) picture_out();
+    if (sprites) blit_plan();
+    else memset(g_redo, 0, sizeof g_redo);
     for (y = 0; y < SCR_H; y++) {
         for (x = 0; x < SCR_W; x++) {
             Cell b = g_back[y][x];
             int64_t bs = look(b.fg, b.bg);
             unsigned char ch = b.ch;
             if (x == SCR_W - 1 && y == SCR_H - 1) continue;
+            if (g_pic_up && y >= g_pic_r0 && y <= g_pic_r1 && blank(&b)) continue;     /* the picture shows there */
             if (!g_redo[y][x] && ch == g_front[y][x].ch && (bs == g_front[y][x].key || near_k(bs, g_front[y][x].key))) continue;
             /* 256 colors: a shade drifting across the line between two palette
              * entries would flip between them every frame; nearly the color
@@ -674,6 +771,7 @@ static int escape_sequence(void)
     if (priv == '=' && interm == '-' && c == 'n' && v[0] == 1) { g_caps.jxl = v[1] == 1; return KEY_NONE; }   /* Q;JXL */
     if (priv && !interm && (c == 'c' || c == 'n')) { da_reply(priv, v, nv, c); return KEY_NONE; }
     if (!priv && !interm && c == 't' && nv >= 3 && v[0] == 6) { g_caps.cell_h = (int)v[1]; g_caps.cell_w = (int)v[2]; return KEY_NONE; }
+    if (!priv && !interm && c == 'R' && nv >= 2) { g_caps.cpr++; return KEY_NONE; }        /* CSI 6 n */
     if (priv || interm) return KEY_NONE;
     switch (c) {
         case 'A': return KEY_UP;

@@ -8,6 +8,8 @@
 #include "term.h"
 #include "pal.h"
 #include "hd.h"
+#include "scene.h"
+#include "pic.h"
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
@@ -149,7 +151,7 @@ static void draw_lights(const Sim *s, const Weather *w, V3 eye, V3 f, V3 r, V3 u
             double h = l->hdg * DEG, ang, before;
             int k;
             if (l->idx != 0) continue;
-            before = -(dx * sin(h) + dy * cos(h));       /* > 0: we are on the approach side */
+            before = dx * sin(h) + dy * cos(h);          /* > 0: we are on the approach side */
             if (before < 50 || dist > (w->night ? 9000 : 6000)) continue;
             if (fabs(dx * cos(h) - dy * sin(h)) > before * 0.6) continue;
             ang = atan2(eye.z - l->z, dist) / DEG;
@@ -169,7 +171,7 @@ static void draw_lights(const Sim *s, const Weather *w, V3 eye, V3 f, V3 r, V3 u
         }
         if (l->kind == LT_THRESH) {
             double h = l->hdg * DEG;
-            c = (-(dx * sin(h) + dy * cos(h)) > 0) ? LGREEN : LRED;   /* green as you approach, red at the far end */
+            c = (dx * sin(h) + dy * cos(h) > 0) ? LGREEN : LRED;   /* green as you approach, red at the far end */
         }
         if (!project(eye, f, r, u, l->x, l->y, l->z, &px, &py)) continue;
         plot(px, py, c);
@@ -373,12 +375,61 @@ static void draw_rain_rich(double t)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/*  HD: the view as a picture (scene.c)                                */
+/* ------------------------------------------------------------------ */
+static uint8_t g_rgb[SC_W * SC_H * 3];
+static int g_div = 1;                                 /* 2: half size, for a slow machine */
+
+/* Encode what is in g_rgb and queue it.  `t0`: when drawing it began.  The
+ * picture gets smaller (softer) while the caller's line is slow to answer,
+ * and half size when this machine can't keep up. */
+static int scene_send(uint64_t t0)
+{
+    static const float DIST[] = { 2.0f, 3.0f, 5.0f, 8.0f, 12.0f };
+    static int q = 1;
+    static double cost = 30;
+    static uint64_t changed = 0;
+    int W = SC_W / g_div, H = SC_H / g_div, lag = term_picture_lag(), ms;
+    size_t n;
+    const uint8_t *p = pic_encode(g_rgb, W, H, DIST[q], &n);
+    uint64_t now = term_now();
+    if (!p) return 0;
+    gfx_picture(p, n, g_div);
+    ms = (int)(now - t0);
+    cost += ((ms > 140 ? 140 : ms) - cost) / 12;      /* new country is slow to paint once: it counts for little */
+    if (now - changed > 1500) {
+        if (lag > 260 && q < 4) { q++; changed = now; }
+        else if (lag < 110 && q > 0) { q--; changed = now; }
+        if (g_div == 1 && cost > 66) { g_div = 2; cost = 30; changed = now; }
+        else if (g_div == 2 && cost < 9) { g_div = 1; cost = 40; changed = now; }
+    }
+    return 1;
+}
+
+static int scene_view_cockpit(const Sim *s, const Weather *w, int hud, double t)
+{
+    uint64_t t0 = term_now();
+    double px, py;
+    int plane = (int)(s->pl - g_planes);
+    scene_cockpit(g_rgb, g_div, s, w, t);
+    if (!scene_send(t0)) return 0;
+    gfx_hd_add(HD_COWL(plane < 3 ? plane : 0), (PX_W * 8 - 360) / 2, PX_H * 8 - 48, 1, 0);
+    gfx_hd_add(HD_REF, 40 * 8 - 28, (int)CY * 8 + 4 - 4, 1, 0);
+    if (hud && (s->vx * s->vx + s->vy * s->vy) > 25 &&
+        scene_project(s->x + s->vx * 50, s->y + s->vy * 50, s->z + s->pl->eye + s->vz * 50, &px, &py) &&
+        px > 20 && px < SC_W - 20 && py > 14 && py < SC_H - 46)
+        gfx_hd_add(HD_FPM, (int)px - 16, (int)py - 12, 1, 0);
+    return 1;
+}
+
 void view_cockpit(const Sim *s, const Weather *w, int hud, double t)
 {
     double ch = cos(s->hdg), sh = sin(s->hdg), cp = cos(s->theta), sp = sin(s->theta), cr = cos(s->phi), sr = sin(s->phi);
     V3 f = v3(sh * cp, ch * cp, sp), r0 = v3(ch, -sh, 0), u0 = v3(-sh * sp, -ch * sp, cp), r, u, eye;
     int i, j, hilly, in_cloud;
     double flat_h, row_t[PX_W];
+    if (gfx_scene_on() && scene_view_cockpit(s, w, hud, t)) return;
     r = v3(r0.x * cr - u0.x * sr, r0.y * cr - u0.y * sr, r0.z * cr - u0.z * sr);
     u = v3(u0.x * cr + r0.x * sr, u0.y * cr + r0.y * sr, u0.z * cr + r0.z * sr);
     eye = v3(s->x, s->y, s->z + s->pl->eye);
@@ -581,6 +632,18 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
         gp = (gp_s0 - sp) > -200 && (gp_s0 - sp) < 9000;
     }
 
+    if (gfx_scene_on()) {
+        int plane = (int)(s->pl - g_planes), i = (int)floor((fmax(-20, fmin(20, s->theta / DEG)) + 20) / 5.0 + 0.5);
+        int id = plane == PL_SWIFT && !s->gear_down ? HD_SIDEUP_0 + i : HD_SIDE(plane < 3 ? plane : 0, i);
+        double yy = PX_H - 7 - s->agl / g_scale;       /* between rows, not on them */
+        uint64_t t0 = term_now();
+        if (yy < 4) yy = 4;
+        scene_side(g_rgb, g_div, s, w, target, gp, X * 8 + 4, (yy + 2) * 8, g_scale / 8, ax, ay, facing, t);
+        if (scene_send(t0)) {
+            gfx_hd_add(id, X * 8 + 4 - HD_SIDE_W / 2, (int)((yy - 1) * 8) + 4 - HD_SIDE_H / 2, 1, facing < 0);
+            return;
+        }
+    }
     if (term_256()) {
         view_side_rich(s, w, target, t, ax, ay, facing, X, Y, sp, gp, gp_s0);
         if (gfx_hd()) {
