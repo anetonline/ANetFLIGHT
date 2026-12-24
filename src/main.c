@@ -33,6 +33,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include "exepath.h"
 #endif
 
 #define ANETFLIGHT_VERSION "1.1.0"
@@ -186,7 +187,7 @@ static void go_home(int argc, char *argv[])
     }
 #else
     {
-        ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        ssize_t n = anf_exe_path(exe, sizeof exe);
         if (n <= 0) return;
         exe[n] = 0;
         slash = strrchr(exe, '/');

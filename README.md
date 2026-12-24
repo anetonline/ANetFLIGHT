@@ -5,7 +5,8 @@ A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 Fly light aircraft over the Saltwind Coast: take off, find your way, and
 land. Every landing is graded out of 1000. ANetFLIGHT is a native C door
 built on OpenDoors. It runs on any BBS that writes a DOOR32.SYS (or another
-standard drop file), on Linux, Raspberry Pi and Windows.
+standard drop file), on Linux, Raspberry Pi,
+Windows, FreeBSD and macOS.
 
 - **A real flight model**: lift, drag, stalls (and a wing that drops),
   flaps, retractable gear, ground effect, fuel, wind, gusts and
@@ -41,6 +42,7 @@ standard drop file), on Linux, Raspberry Pi and Windows.
 - **HD scenery** on SyncTERM 2.0: outside, every screen pixel is drawn, not
   half a character. Hedgerows, crops, woods, villages, surf, marked and
   numbered runways, hills in sun and shade, and proper clouds.
+- **FreeBSD and macOS versions.**
 - The PAPI and the threshold lights showed for the wrong end of the runway:
   on the right, and red on a perfect approach. They are now on the left,
   two white and two red on the glide path, with a green threshold.

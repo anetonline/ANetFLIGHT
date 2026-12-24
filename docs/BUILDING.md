@@ -20,6 +20,18 @@ Compilers used, each with its C++ twin (`g++`): `gcc`, `aarch64-linux-gnu-gcc`, 
 `i686-w64-mingw32-gcc` (Debian/Ubuntu packages `gcc`,
 `g++`, `g++-aarch64-linux-gnu`, `g++-mingw-w64`).
 
+The FreeBSD and macOS programs are built and played by GitHub
+(`.github/workflows/build.yml`), which keeps them as the artifacts
+`anetflight-freebsd` and `anetflight-macos`. To package them too, before
+`make_release.sh`:
+
+    gh run download RUN_ID -n anetflight-freebsd -D build-freebsd
+    gh run download RUN_ID -n anetflight-macos -D build-macos
+    chmod +x build-freebsd/anetflight build-macos/anetflight
+
+`make_release.sh` prints "skip" for a platform it can't find: a full release
+is seven files.
+
 ## One target at a time
 
 | Target | Commands |
@@ -67,6 +79,10 @@ ignore them:
 | `ANF_AUTOPILOT=1` | a simple autopilot flies every mission: takeoff, navigation, approach, flare, a gliding approach for Dead Stick |
 | `ANF_FAST=1` | no real-time wait, and the screen is drawn every 25th frame |
 | `ANF_LOG=file` | one line a second of position, attitude and speed, and how the flight ended |
+
+`tests/play.py PROGRAM` calls the door over a socket as a BBS would, in plain
+ANSI and in HD, and hangs up on it. `tests/play.py --land build-test/anetflight`
+has the autopilot fly First Hop.
 
 ## Source layout
 

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Calls the door over a socket, the way a BBS does, and plays it.
+
+    tests/play.py anetflight                 plain ANSI, HD and a hang-up
+    tests/play.py --land build-test/anetflight   the autopilot flies First Hop
+                                             (needs a build with ANF_TESTING)
+
+HD is tested by answering the way SyncTERM 2.0 does.  If djxl (libjxl) is
+installed, the pictures are decoded and looked at too.  Anything before the
+program is run as a prefix: tests/play.py arch -x86_64 ./anetflight"""
+import base64, os, re, select, shutil, socket, subprocess, sys, tempfile, time
+
+APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
+
+
+class Call:
+    def __init__(self, cmd, hd=False, env=None):
+        self.dir = tempfile.mkdtemp(prefix="anf-play-")
+        self.hd, self.raw, self.new, self.held, self.files, self.pictures = hd, b"", b"", b"", set(), []
+        lis = socket.create_server(("127.0.0.1", 0))
+        self.s = socket.create_connection(lis.getsockname())
+        door, _ = lis.accept()
+        lis.close()
+        with open(os.path.join(self.dir, "door32.sys"), "w") as f:
+            f.write("2\n%d\n38400\nTEST\n1\nTester\nTester\n100\n120\n1\n1\n" % door.fileno())
+        self.p = subprocess.Popen(cmd + ["-D", "door32.sys"], cwd=self.dir, pass_fds=(door.fileno(),),
+                                  env=dict(os.environ, **(env or {})))
+        door.close()
+
+    def answer(self, d):
+        """what SyncTERM 2.0 (or, without hd, a plain ANSI terminal) replies"""
+        self.held += d
+        out = b""
+        while True:
+            m = re.search(rb"\x1b\[([<>=?]?)([0-9;]*)([a-zA-Z])|\x1b_(.*?)\x1b\\", self.held, re.S)
+            a = self.held.find(b"\x1b_")
+            if a >= 0 and (not m or a < m.start()):
+                self.held = self.held[a:]             # an APC still arriving
+                break
+            if not m:
+                self.held = self.held[-40:]
+                break
+            pre, arg, end, apc = m.groups()
+            self.held = self.held[m.end():]
+            if end == b"n" and arg == b"6":
+                out += b"\x1b[1;1R"
+            elif not self.hd:
+                continue
+            elif end == b"c" and pre == b"":
+                out += b"\x1b[=67;84;101;114;109;2;0c"
+            elif end == b"c" and pre == b"<":
+                out += b"\x1b[<0;1;2;3;4;6;7c"
+            elif end == b"t" and arg == b"16":
+                out += b"\x1b[6;16;8t"
+            elif apc and apc.startswith(b"SyncTERM:"):
+                part = apc.split(b";")
+                if apc == b"SyncTERM:VER":
+                    out += APC + b"VER;SyncTERM 2.0" + ST
+                elif apc == b"SyncTERM:Q;JXL":
+                    out += b"\x1b[=1;1-n"
+                elif part[0] == b"SyncTERM:C" and part[1] == b"L":
+                    have = [n for n in self.files if n == part[2]]
+                    out += APC + b"C;L\n" + b"".join(n + b"\tx\n" for n in have) + ST
+                elif part[0] == b"SyncTERM:C" and part[1] == b"S":
+                    self.files.add(part[2])
+                elif part[0] == b"SyncTERM:C" and part[1] == b"DrawJXLBlob":
+                    self.pictures.append(base64.b64decode(part[-1], validate=True))
+        if out:
+            self.s.sendall(out)
+
+    def until(self, want, secs, what):
+        """read until want (a regex on the text, or a function) is there"""
+        end = time.time() + secs
+        while time.time() < end:
+            if select.select([self.s], [], [], 0.1)[0]:
+                try:
+                    d = self.s.recv(65536)
+                except OSError:
+                    d = b""
+                if not d:
+                    self.fail("%s: the door hung up" % what)
+                self.raw += d
+                self.new += d
+                self.answer(d)
+            if want() if callable(want) else re.search(want, self.text()):
+                print("  ok:", what, flush=True)
+                return
+        self.fail("%s: not within %d seconds" % (what, secs))
+
+    def text(self):
+        t = re.sub(rb"\x1b_.*?\x1b\\", b"", self.new, flags=re.S)
+        return re.sub(r"\s+", " ", re.sub(rb"\x1b\[[0-9;?=<>]*[A-Za-z]", b" ", t).decode("cp437"))
+
+    def key(self, k):
+        self.new = b""
+        self.s.sendall(k)
+
+    def fail(self, why):
+        print("FAILED:", why, "| program:", self.p.poll(), "\n last text:", self.text()[-1500:], flush=True)
+        self.p.kill()
+        sys.exit(1)
+
+    def hang_up(self):
+        self.s.close()
+        try:
+            rc = self.p.wait(20)
+        except subprocess.TimeoutExpired:
+            self.fail("still running 20 seconds after the caller hung up")
+        if rc < 0:
+            self.fail("killed by signal %d after the caller hung up" % -rc)
+        print("  ok: ends after a hang-up, exit code", rc, flush=True)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def take_off(self):
+        self.until("issions", 30, "title and menu")
+        self.key(b"M")
+        self.until("First", 10, "mission list")
+        self.key(b"\r")
+        time.sleep(0.5)
+        self.key(b"\r")
+
+
+def look(jxl, name):
+    if not jxl.startswith(b"\xff\x0a") and b"JXL " not in jxl[:12]:
+        sys.exit("FAILED: %s is not a JPEG XL picture" % name)
+    if not shutil.which("djxl"):
+        print("  (no djxl here: picture not decoded)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        with open(d + "/p.jxl", "wb") as f:
+            f.write(jxl)
+        subprocess.run(["djxl", d + "/p.jxl", d + "/p.ppm"], check=True, capture_output=True)
+        with open(d + "/p.ppm", "rb") as f:
+            magic, size, _, rgb = f.read().split(b"\n", 3)
+    w, h = map(int, size.split())
+    px = lambda x, y: tuple(rgb[(y * w + x) * 3:][:3])
+    sky, ground, colors = px(w // 2, h // 8), px(w // 80, h * 12 // 25), len({px(x, y) for x in range(0, w, 5) for y in range(0, h, 5)})
+    print("  picture %dx%d, %d bytes, sky %s, ground %s, %d colors" % (w, h, len(jxl), sky, ground, colors), flush=True)
+    if (w, h) not in ((640, 272), (320, 136)) or colors < 200 or sky[2] < 120 or sky[2] <= sky[0] or ground[1] <= ground[2]:
+        sys.exit("FAILED: that is not the view from the runway")
+
+
+args = sys.argv[1:]
+land = args[:1] == ["--land"]
+cmd = args[1:] if land else args
+if not cmd:
+    sys.exit(__doc__)
+cmd[-1] = os.path.abspath(cmd[-1])
+print(subprocess.run(cmd + ["--version"], check=True, capture_output=True, text=True).stdout.strip(), flush=True)
+
+if land:
+    print("autopilot, First Hop")
+    c = Call(cmd, env={"ANF_AUTOPILOT": "1", "ANF_FAST": "1"})
+    c.take_off()
+    c.until(r"Score \d+", 240, "landed and graded")
+    score = int(re.search(r"Score (\d+)", c.text()).group(1))
+    print("  score", score)
+    if score < 700:
+        c.fail("a poor landing: the flight model or the autopilot is off")
+    c.hang_up()
+else:
+    print("plain ANSI")
+    c = Call(cmd)
+    c.take_off()
+    c.until("Cleared for takeoff", 30, "on the runway")
+    c.key(b"A" * 12)                                  # full power: the view starts to move
+    c.until(lambda: len(c.new) > 30000, 60, "rolling")
+    if b"\x1b_" in c.raw:
+        c.fail("sent SyncTERM codes to a plain terminal")
+    c.hang_up()
+    print("HD")
+    c = Call(cmd, hd=True)
+    c.take_off()
+    n = len(c.pictures)
+    c.until(lambda: len(c.pictures) >= n + 40, 60, "40 pictures of the view")
+    look(c.pictures[-1], "the view")
+    c.hang_up()
+print("all passed")

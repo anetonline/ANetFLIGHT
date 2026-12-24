@@ -16,7 +16,7 @@ package() {
     local pkg="${NAME}_$platform" out="$REL/${NAME}_$platform"
     mkdir -p "$out/docs"
     cp "$dir/$bin" "$out/"
-    if command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
+    if [ "$strip" != - ] && command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
     cp docs/*.md "$out/docs/"
     cp README.md FILE_ID.DIZ "$out/"
     cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
@@ -33,6 +33,10 @@ package linux-x64-static build-static anetflight   strip                       t
 package linux-arm64-pi   build-pi     anetflight   aarch64-linux-gnu-strip     tar.gz
 package win64            build-win    anetflight.exe x86_64-w64-mingw32-strip    zip
 package win32            build-win32  anetflight.exe i686-w64-mingw32-strip      zip
+# These two are built and tested by GitHub (.github/workflows/build.yml), and
+# arrive stripped (the macOS one signed): no strip here.  See docs/BUILDING.md.
+package freebsd-x64      build-freebsd anetflight  -                           tar.gz
+package macos            build-macos  anetflight   -                           tar.gz
 
 # source: everything needed to build, nothing generated (always under anetflight/)
 BASE="$(basename "$PWD")"
