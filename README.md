@@ -43,6 +43,7 @@ Windows, FreeBSD and macOS.
   half a character. Hedgerows, crops, woods, villages, surf, marked and
   numbered runways, hills in sun and shade, and proper clouds.
 - **FreeBSD and macOS versions.**
+- The door starts when the path to DOOR32.SYS is longer than 59 characters.
 - The PAPI and the threshold lights showed for the wrong end of the runway:
   on the right, and red on a perfect approach. They are now on the left,
   two white and two red on the glide path, with a green threshold.

@@ -16,14 +16,18 @@ APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
 class Call:
     def __init__(self, cmd, hd=False, env=None):
         self.dir = tempfile.mkdtemp(prefix="anf-play-")
+        self.cwd = self.dir
+        if hd:                                        # and from a long path: OpenDoors has room for 59 characters
+            self.cwd = os.path.join(self.dir, "a-folder-with-a-long-name-" * 3)
+            os.mkdir(self.cwd)
         self.hd, self.raw, self.new, self.held, self.files, self.pictures = hd, b"", b"", b"", set(), []
         lis = socket.create_server(("127.0.0.1", 0))
         self.s = socket.create_connection(lis.getsockname())
         door, _ = lis.accept()
         lis.close()
-        with open(os.path.join(self.dir, "door32.sys"), "w") as f:
+        with open(os.path.join(self.cwd, "door32.sys"), "w") as f:
             f.write("2\n%d\n38400\nTEST\n1\nTester\nTester\n100\n120\n1\n1\n" % door.fileno())
-        self.p = subprocess.Popen(cmd + ["-D", "door32.sys"], cwd=self.dir, pass_fds=(door.fileno(),),
+        self.p = subprocess.Popen(cmd + ["-D", "door32.sys"], cwd=self.cwd, pass_fds=(door.fileno(),),
                                   env=dict(os.environ, **(env or {})))
         door.close()
 
