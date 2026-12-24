@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Packages one archive per platform from the build-*/ directories (run
+# util/build_all.sh first), plus a source archive.  A platform whose build
+# directory is missing is skipped.  Usage: util/make_release.sh [version]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+VER="${1:-1.0.1}"
+NAME="anetflight_v$VER"
+REL="releases/$NAME"
+rm -rf "$REL"
+mkdir -p "$REL"
+
+package() {
+    local platform="$1" dir="$2" bin="$3" strip="$4" ext="$5"
+    if [ ! -f "$dir/$bin" ]; then echo "skip $platform (no $dir/$bin)"; return; fi
+    local pkg="${NAME}_$platform" out="$REL/${NAME}_$platform"
+    mkdir -p "$out/docs"
+    cp "$dir/$bin" "$out/"
+    if command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
+    cp docs/*.md "$out/docs/"
+    cp README.md FILE_ID.DIZ "$out/"
+    cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
+    ( cd "$REL" && case "$ext" in
+        tar.gz) tar -czf "$pkg.tar.gz" "$pkg" ;;
+        zip)    zip -qr "$pkg.zip" "$pkg" ;;
+      esac && rm -rf "$pkg" )
+    echo "packaged $REL/$pkg.$ext"
+}
+
+package linux-x64-static build-static anetflight   strip                       tar.gz
+package linux-arm64-pi   build-pi     anetflight   aarch64-linux-gnu-strip     tar.gz
+package win64            build-win    anetflight.exe x86_64-w64-mingw32-strip    zip
+package win32            build-win32  anetflight.exe i686-w64-mingw32-strip      zip
+
+# source: everything needed to build, nothing generated (always under anetflight/)
+BASE="$(basename "$PWD")"
+SRC=anetflight
+( cd .. && { [ "$BASE" = "$SRC" ] || ln -sfn "$BASE" "$SRC"; } && \
+  zip -qr "$OLDPWD/$REL/${NAME}_source.zip" "$SRC" \
+    -x "$SRC/build*" "$SRC/releases/*" "$SRC/data/*" "$SRC/hub/*" "$SRC/dev-history/*" "*.cfg" "*/.git/*" "$SRC/third_party/OpenDoors/build/*"; \
+  rc=$?; [ "$BASE" = "$SRC" ] || rm -f "$SRC"; exit $rc )
+echo "packaged $REL/${NAME}_source.zip"

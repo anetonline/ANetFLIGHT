@@ -1,0 +1,798 @@
+/* ANetFLIGHT -- a flight simulator door for BBS systems.
+ * by StingRay - A-Net Online BBS
+ *
+ * Entry point: OpenDoors set-up and the menus.  The flying is flight.c,
+ * the physics sim.c, the pictures view.c, the world world.c. */
+#include "OpenDoor.h"
+#include "term.h"
+#include "gfx.h"
+#include "world.h"
+#include "sim.h"
+#include "view.h"
+#include "pilot.h"
+#include "flight.h"
+#include "ibbs.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define getpid _getpid
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+#define ANETFLIGHT_VERSION "1.0.1"
+#define MENU_IDLE_MS       (5 * 60 * 1000)
+
+static Pilot g_pilot;
+static int   g_have_pilot = 0;
+
+/* ------------------------------------------------------------------ */
+/*  DOOR32.SYS fix-ups (the same as ANetRACE's)                        */
+/* ------------------------------------------------------------------ */
+/* 1. A negative handle (written by some BBSes for "use stdio") becomes a
+ *    local/stdio session: lines 1-2 become 0 / 0.
+ * 2. On Windows, comm type 0 still carries a baud rate, which makes
+ *    OpenDoors try a serial port; line 3 becomes 0.
+ * A real handle is never touched; OpenDoors gets a copy, not the BBS's file.
+ * Only a file named *door32.sys is ever rewritten: a DOOR.SYS starts with
+ * "COM0:", which also reads as 0. */
+static char g_fixed_drop[64];
+
+static int is_door32(const char *path)
+{
+    size_t n = strlen(path);
+    return n >= 10 && strcasecmp(path + n - 10, "door32.sys") == 0;
+}
+
+static void fix_drop_file(int argc, char *argv[])
+{
+    int i;
+    for (i = 1; i < argc - 1; i++) {
+        if (strcasecmp(argv[i], "-D") == 0 || strcasecmp(argv[i], "-DROPFILE") == 0) {
+            FILE *in = fopen(argv[i + 1], "r"), *out;
+            char line[256], l1[64] = "", l2[64] = "";
+            int n = 0, neg, local_win = 0;
+            if (!in) return;
+            if (!is_door32(argv[i + 1])) { fclose(in); return; }
+            if (!fgets(l1, sizeof l1, in) || !fgets(l2, sizeof l2, in)) { fclose(in); return; }
+            neg = atoi(l2) < 0;
+#ifdef _WIN32
+            local_win = neg || atoi(l1) == 0;
+#endif
+            if (!neg && !local_win) { fclose(in); return; }
+            rewind(in);
+#ifdef _WIN32
+            snprintf(g_fixed_drop, sizeof g_fixed_drop, "od%ddoor32.sys", (int)getpid());
+#else
+            snprintf(g_fixed_drop, sizeof g_fixed_drop, "/tmp/od%ddoor32.sys", (int)getpid());
+#endif
+            out = fopen(g_fixed_drop, "w");
+            if (!out) { fclose(in); g_fixed_drop[0] = '\0'; return; }
+            while (fgets(line, sizeof line, in)) {
+                n++;
+                if (n <= 2) fputs(neg ? "0\n" : line, out);
+                else if (n == 3 && local_win) fputs("0\n", out);
+                else fputs(line, out);
+            }
+            fclose(in); fclose(out);
+            argv[i + 1] = g_fixed_drop;
+            return;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  helpers                                                            */
+/* ------------------------------------------------------------------ */
+static int wait_key(int ms)
+{
+    uint64_t end = term_now() + (uint64_t)ms;
+    for (;;) {
+        int k;
+        int64_t left = (int64_t)(end - term_now());
+        if (left <= 0 || !term_online()) return KEY_NONE;
+        k = term_key(left > 500 ? 500 : (int)left);
+        if (k != KEY_NONE) return k;
+    }
+}
+
+static void comma(long v, char *out, size_t n)
+{
+    char t[24];
+    int len, i, j = 0;
+    snprintf(t, sizeof t, "%ld", v < 0 ? -v : v);
+    len = (int)strlen(t);
+    for (i = 0; i < len && j + 2 < (int)n; i++) {
+        out[j++] = t[i];
+        if ((len - i - 1) % 3 == 0 && i < len - 1) out[j++] = ',';
+    }
+    out[j] = 0;
+}
+
+static void frame(const char *title)
+{
+    int x;
+    scr_clear(ATTR(GRAY, BLACK));
+    for (x = 1; x <= SCR_W; x++) scr_putc(x, 1, ' ', ATTR(WHITE, BLUE));
+    scr_put(2, 1, "\xFE ANETFLIGHT", ATTR(YELLOW, BLUE));
+    if (title) scr_printf(SCR_W - (int)strlen(title) - 1, 1, ATTR(WHITE, BLUE), "%s", title);
+    for (x = 1; x <= SCR_W; x++) scr_putc(x, 2, 0xDF, ATTR(BLUE, BLACK));
+}
+
+static void footer(const char *keys)
+{
+    scr_fill(1, 23, 80, 1, ' ', ATTR(GRAY, BLACK));
+    scr_put(2, 23, keys, ATTR(DGRAY, BLACK));
+}
+
+static void key_label(int x, int y, const char *s, int selected)
+{
+    uint8_t base = selected ? ATTR(BLACK, CYAN) : ATTR(GRAY, BLACK);
+    uint8_t hot = selected ? ATTR(BLUE, CYAN) : ATTR(YELLOW, BLACK);
+    int i;
+    for (i = 0; s[i]; i++) scr_putc(x + i, y, (unsigned char)s[i], (s[i] != '[' && s[i] != ']' && i > 0 && s[i - 1] == '[') ? hot : base);
+}
+
+/* prints text with \n line breaks; returns the next row */
+static int put_lines(int x, int y, const char *text, uint8_t attr, int max_row)
+{
+    while (*text && y <= max_row) {
+        const char *nl = strchr(text, '\n');
+        int len = nl ? (int)(nl - text) : (int)strlen(text);
+        char line[100];
+        snprintf(line, sizeof line, "%.*s", len > 78 ? 78 : len, text);
+        scr_put(x, y++, line, attr);
+        if (!nl) break;
+        text = nl + 1;
+    }
+    return y;
+}
+
+static const char *grade_letter(long s)
+{
+    return s >= 950 ? "A+" : s >= 850 ? "A" : s >= 700 ? "B" : s >= 550 ? "C" : s >= 400 ? "D" : s > 0 ? "E" : "-";
+}
+
+static void weather_text(const Weather *w, char *out, size_t n)
+{
+    char wind[32];
+    int wd = (int)floor(w->wind_dir + 0.5) % 360;
+    if (w->wind_kt < 1) snprintf(wind, sizeof wind, "calm");
+    else if (w->gust_kt > w->wind_kt + 2) snprintf(wind, sizeof wind, "wind %03d at %d gusting %d", wd ? wd : 360, (int)w->wind_kt, (int)w->gust_kt);
+    else snprintf(wind, sizeof wind, "wind %03d at %d kt", wd ? wd : 360, (int)w->wind_kt);
+    snprintf(out, n, "%s%s, %s%s%s", w->night ? "Night" : "Day",
+             w->rain ? ", rain" : "", wind,
+             w->clouds == 2 ? ", overcast" : w->clouds == 1 ? ", some cloud" : ", clear",
+             w->vis < 5000 ? ", poor visibility" : w->turb > 0.4 ? ", bumpy" : "");
+}
+
+/* ------------------------------------------------------------------ */
+/*  results                                                            */
+/* ------------------------------------------------------------------ */
+static void show_result(const char *title, const FlightResult *r, long best_before, long career_before, int rank, int scored)
+{
+    static const char *PARTS[6] = { "Smoothness", "Touchdown zone", "Centre line", "Lined up", "Stopped on runway", "Approach and speed" };
+    static const int MAXP[6] = { 300, 200, 150, 100, 100, 150 };
+    char t[100], a[24], upbuf[40];
+    const char *big_fallback = NULL;
+    uint8_t big_attr = 0;
+    int i, y;
+    frame(title);
+    gfx_clear(BLACK);
+    {
+        uint8_t c = r->outcome == OUT_CRASHED ? LRED : r->score >= 780 ? YELLOW : r->outcome == OUT_LANDED ? LGREEN : LCYAN;
+        const char *h = r->outcome == OUT_CRASHED ? "CRASHED" : r->outcome == OUT_QUIT ? "ABANDONED" : r->head;
+        char *up = upbuf;
+        int k;
+        for (k = 0; h[k] && k < 39; k++) up[k] = (char)((h[k] >= 'a' && h[k] <= 'z') ? h[k] - 32 : h[k]);
+        up[k] = 0;
+        if (gfx_text_w2(up, 1) <= PX_W) gfx_text_center2(0, up, 1, 2, c, BLACK);
+        else big_fallback = up, big_attr = ATTR(c, BLACK);
+    }
+    {
+        int j;
+        for (j = 0; j < 8; j++) {
+            int x;
+            for (x = 0; x < PX_W; x++) {
+                scr_putc(x + 1, 3 + j / 2, ' ', ATTR(GRAY, BLACK));
+            }
+        }
+        /* resolve only the top 8 pixel rows */
+        for (j = 0; j < 4; j++) {
+            int x;
+            for (x = 0; x < PX_W; x++) {
+                uint8_t tp = g_px[j * 2][x], bt = g_px[j * 2 + 1][x];
+                if (tp == bt) scr_putc(x + 1, 3 + j, tp < 8 ? ' ' : 0xDB, tp < 8 ? ATTR(GRAY, tp) : ATTR(tp, BLACK));
+                else if (bt < 8) scr_putc(x + 1, 3 + j, 0xDF, ATTR(tp, bt));
+                else scr_putc(x + 1, 3 + j, 0xDC, ATTR(bt, tp & 7));
+            }
+        }
+    }
+    if (big_fallback) scr_center(5, big_fallback, big_attr);
+    scr_center(8, r->line, ATTR(WHITE, BLACK));
+    y = 10;
+    if (r->outcome == OUT_LANDED || r->outcome == OUT_WRONG || r->outcome == OUT_NOTDONE) {
+        for (i = 0; i < 6; i++, y++) {
+            scr_put(18, y, PARTS[i], ATTR(GRAY, BLACK));
+            scr_put(38, y, "", 0);
+            {
+                int k, n = (int)(20.0 * r->part[i] / MAXP[i] + 0.5);
+                for (k = 0; k < 20; k++) scr_putc(38 + k, y, k < n ? 0xFE : 0xFA, ATTR(k < n ? (r->part[i] * 10 >= MAXP[i] * 8 ? LGREEN : YELLOW) : DGRAY, BLACK));
+            }
+            scr_printf(60, y, ATTR(WHITE, BLACK), "%4d / %d", r->part[i], MAXP[i]);
+        }
+        y++;
+        snprintf(t, sizeof t, "Touchdown %d fpm at %d kt, %.0f m along, %.1f m off centre, %.0f\xF8 off line",
+                 (int)floor(r->fpm + 0.5), (int)floor(r->kt + 0.5), r->along, fabs(r->across), r->align);
+        scr_center(y++, t, ATTR(DGRAY, BLACK));
+    } else if (r->outcome == OUT_FIELD) {
+        scr_center(y++, "No runway, no grade - but nobody was hurt.", ATTR(GRAY, BLACK));
+        y++;
+    }
+    y++;
+    if (scored) {
+        snprintf(t, sizeof t, "Score %ld  (grade %s)", r->score, grade_letter(r->score));
+        scr_center(y++, t, ATTR(r->score > 0 ? YELLOW : GRAY, BLACK));
+        if (r->score > best_before && best_before > 0) {
+            snprintf(t, sizeof t, "A new personal best! (was %ld)", best_before);
+            scr_center(y++, t, ATTR(LGREEN, BLACK));
+        } else if (best_before > 0) {
+            snprintf(t, sizeof t, "Your best on this one: %ld", best_before);
+            scr_center(y++, t, ATTR(GRAY, BLACK));
+        }
+        if (g_pilot.career > career_before) {
+            comma(g_pilot.career, a, sizeof a);
+            snprintf(t, sizeof t, "+%ld career points: %s  (%s)", g_pilot.career - career_before, a, pilot_rank(g_pilot.career));
+            scr_center(y++, t, ATTR(LCYAN, BLACK));
+            if (strcmp(pilot_rank(career_before), pilot_rank(g_pilot.career))) {
+                snprintf(t, sizeof t, "Promoted: you're now a %s!", pilot_rank(g_pilot.career));
+                scr_center(y++, t, ATTR(YELLOW, BLACK));
+            }
+        }
+        if (rank > 0) {
+            snprintf(t, sizeof t, "That's number %d on this board.", rank);
+            scr_center(y++, t, ATTR(LMAGENTA, BLACK));
+        }
+    } else if (r->outcome == OUT_LANDED) {
+        snprintf(t, sizeof t, "Practice score %ld  (grade %s)", r->score, grade_letter(r->score));
+        scr_center(y++, t, ATTR(YELLOW, BLACK));
+    }
+    footer("Press ENTER");
+    scr_flush();
+    while (term_online()) {
+        int k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == KEY_ENTER || k == ' ' || k == 'Q' || k == KEY_ESC) break;
+    }
+}
+
+/* records a mission or daily result; returns the board rank */
+static int record(int mission, int daily, const FlightResult *r)
+{
+    char key[40];
+    int rank = 0;
+    if (r->score <= 0) return 0;
+    if (daily) {
+        long d = today();
+        board_key_daily(d, key, sizeof key);
+        rank = board_submit(key, g_pilot.name, r->score);
+        if (g_pilot.daily_day != d) { g_pilot.daily_day = d; g_pilot.daily_best = 0; }
+        if (r->score > g_pilot.daily_best) {
+            g_pilot.daily_best = r->score;
+            ibbs_queue(g_pilot.name, r->score, IBBS_DAILY);
+        }
+    } else {
+        board_key_mission(mission, key, sizeof key);
+        rank = board_submit(key, g_pilot.name, r->score);
+        g_pilot.done |= 1u << mission;
+        if (r->score > g_pilot.best[mission]) {
+            int m;
+            long sum = 0;
+            g_pilot.best[mission] = r->score;
+            for (m = 0; m < MISSION_COUNT; m++) sum += g_pilot.best[m];
+            g_pilot.career = sum;
+            board_submit(BOARD_CAREER, g_pilot.name, g_pilot.career);
+            ibbs_queue(g_pilot.name, g_pilot.career, IBBS_CAREER);
+        }
+    }
+    pilot_save(&g_pilot);
+    return rank;
+}
+
+/* ------------------------------------------------------------------ */
+/*  briefing                                                           */
+/* ------------------------------------------------------------------ */
+static int briefing(const Mission *m, const char *title)
+{
+    char t[120];
+    const Plane *pl = &g_planes[m->plane];
+    int y;
+    frame("Briefing");
+    scr_printf(3, 4, ATTR(YELLOW, BLACK), "%s", title);
+    scr_printf(3, 5, ATTR(GRAY, BLACK), "%s", m->place);
+    snprintf(t, sizeof t, "Aircraft: %s (%s)", pl->name, pl->kind);
+    scr_put(3, 7, t, ATTR(LCYAN, BLACK));
+    weather_text(&m->wx, t, sizeof t);
+    scr_printf(3, 8, ATTR(LCYAN, BLACK), "Weather:  %s", t);
+    y = put_lines(3, 10, m->brief, ATTR(WHITE, BLACK), 20);
+    (void)y;
+    snprintf(t, sizeof t, "Rotate %d kt   approach %d kt   flaps below %d kt   never exceed %d kt",
+             (int)pl->vr, (int)pl->vref, (int)pl->vfe, (int)pl->vne);
+    scr_put(3, 21, t, ATTR(DGRAY, BLACK));
+    footer("ENTER fly   Q back      in flight: arrows fly, A/Z power, F/R flaps, V view, P pause");
+    scr_flush();
+    for (;;) {
+        int k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return 0;
+        if (k == KEY_ENTER || k == ' ' || k == 'F') return 1;
+    }
+}
+
+static void fly_mission(int mi, int daily)
+{
+    Mission m;
+    char title[64];
+    FlightResult r;
+    long best_before, career_before = g_pilot.career;
+    int rank = 0;
+    if (daily) mission_daily(today(), &m, title, sizeof title);
+    else { m = g_missions[mi]; snprintf(title, sizeof title, "Mission %d: %s", mi + 1, m.name); }
+    if (!briefing(&m, title)) return;
+    best_before = daily ? (g_pilot.daily_day == today() ? g_pilot.daily_best : 0) : g_pilot.best[mi];
+    fly(&m, title, 0, &g_pilot, &r);
+    if (r.outcome == OUT_HANGUP || !term_online()) return;
+    if (r.outcome == OUT_QUIT) return;
+    rank = record(mi, daily, &r);
+    show_result(title, &r, best_before, career_before, rank, 1);
+}
+
+/* ------------------------------------------------------------------ */
+/*  missions screen                                                    */
+/* ------------------------------------------------------------------ */
+static void missions_menu(void)
+{
+    int sel = 0, i;
+    for (i = 0; i < MISSION_COUNT; i++) if (mission_unlocked(&g_pilot, i)) sel = i;
+    for (;;) {
+        const Mission *m = &g_missions[sel];
+        int k, un = mission_unlocked(&g_pilot, sel);
+        char t[100];
+        frame("Missions");
+        for (i = 0; i < MISSION_COUNT; i++) {
+            int u = mission_unlocked(&g_pilot, i);
+            uint8_t a = i == sel ? ATTR(BLACK, CYAN) : ATTR(u ? WHITE : DGRAY, BLACK);
+            scr_printf(2, 4 + i, a, " %d %-23s", i + 1, g_missions[i].name);
+            if (!u) scr_put(29, 4 + i, "locked", ATTR(DGRAY, BLACK));
+            else if (g_pilot.best[i] > 0) scr_printf(29, 4 + i, ATTR(LGREEN, BLACK), "%4ld %-2s", g_pilot.best[i], grade_letter(g_pilot.best[i]));
+            else if ((g_pilot.done >> i) & 1) scr_put(29, 4 + i, "done", ATTR(GRAY, BLACK));
+            else scr_put(29, 4 + i, "new", ATTR(YELLOW, BLACK));
+        }
+        scr_printf(39, 4, ATTR(YELLOW, BLACK), "%s", m->name);
+        scr_printf(39, 5, ATTR(GRAY, BLACK), "%s", m->place);
+        snprintf(t, sizeof t, "%s", g_planes[m->plane].name);
+        scr_printf(39, 7, ATTR(LCYAN, BLACK), "Aircraft  %s", t);
+        weather_text(&m->wx, t, sizeof t);
+        {
+            /* wrap the weather onto two lines if needed */
+            char l1[42];
+            int cut = (int)strlen(t);
+            if (cut > 30) { cut = 30; while (cut > 0 && t[cut] != ' ') cut--; }
+            snprintf(l1, sizeof l1, "%.*s", cut, t);
+            scr_printf(39, 8, ATTR(LCYAN, BLACK), "Weather   %s", l1);
+            if (t[cut]) scr_printf(49, 9, ATTR(LCYAN, BLACK), "%.30s", t + cut + 1);
+        }
+        if (g_pilot.best[sel] > 0) scr_printf(39, 11, ATTR(LGREEN, BLACK), "Your best %ld (grade %s)", g_pilot.best[sel], grade_letter(g_pilot.best[sel]));
+        if (!un) scr_put(39, 13, "Land the mission before this one to unlock it.", ATTR(DGRAY, BLACK));
+        else scr_put(39, 13, "ENTER for the briefing.", ATTR(WHITE, BLACK));
+        scr_printf(2, 14, ATTR(DGRAY, BLACK), "Career points: %ld  -  %s", g_pilot.career, pilot_rank(g_pilot.career));
+        scr_put(2, 16, "Each mission scores up to 1000 for the landing. Your career is the sum", ATTR(DGRAY, BLACK));
+        scr_put(2, 17, "of your best score on each one, so flying one again can only help.", ATTR(DGRAY, BLACK));
+        footer("Up/Down choose   ENTER briefing   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == KEY_UP) sel = (sel + MISSION_COUNT - 1) % MISSION_COUNT;
+        else if (k == KEY_DOWN) sel = (sel + 1) % MISSION_COUNT;
+        else if (k >= '1' && k <= '0' + MISSION_COUNT) sel = k - '1';
+        else if ((k == KEY_ENTER || k == ' ') && un) { fly_mission(sel, 0); if (!term_online()) return; }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  daily challenge                                                    */
+/* ------------------------------------------------------------------ */
+static void daily_menu(void)
+{
+    Mission m;
+    char title[64], t[100], key[40];
+    BoardEntry e[BOARD_MAX];
+    int n, i, k;
+    long d = today();
+    mission_daily(d, &m, title, sizeof title);
+    board_key_daily(d, key, sizeof key);
+    for (;;) {
+        frame("Daily Challenge");
+        scr_printf(3, 4, ATTR(YELLOW, BLACK), "%s", title);
+        scr_printf(3, 5, ATTR(GRAY, BLACK), "%s, in the %s", m.place, g_planes[m.plane].name);
+        weather_text(&m.wx, t, sizeof t);
+        scr_printf(3, 6, ATTR(LCYAN, BLACK), "%s", t);
+        scr_put(3, 8, "The same flight and weather for everyone today. Fly it as often as", ATTR(GRAY, BLACK));
+        scr_put(3, 9, "you like: your best landing counts, here and on the InterBBS board.", ATTR(GRAY, BLACK));
+        if (g_pilot.daily_day == d && g_pilot.daily_best > 0) scr_printf(3, 11, ATTR(LGREEN, BLACK), "Your best today: %ld", g_pilot.daily_best);
+        scr_put(3, 13, "Today's best", ATTR(YELLOW, BLACK));
+        n = board_load(key, e, BOARD_MAX);
+        for (i = 0; i < n; i++) scr_printf(5, 14 + i % 10, ATTR(i == 0 ? WHITE : GRAY, BLACK), "%2d. %-24.24s %5ld", i + 1, e[i].name, e[i].value);
+        if (!n) scr_put(5, 14, "Nobody has flown it yet today.", ATTR(DGRAY, BLACK));
+        footer("ENTER fly it   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == KEY_ENTER || k == ' ') { fly_mission(0, 1); if (!term_online()) return; }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  free flight                                                        */
+/* ------------------------------------------------------------------ */
+static const struct { const char *name; Weather w; } PRESETS[] = {
+    { "Clear and calm",   { 90, 3, 0, 0.05, 30000, 1500, 1, 0, 0 } },
+    { "Breezy",           { 250, 12, 18, 0.30, 25000, 1200, 1, 0, 0 } },
+    { "Crosswind",        { 0, 15, 22, 0.35, 25000, 1300, 1, 0, 0 } },
+    { "Low cloud and fog",{ 240, 6, 0, 0.10, 2500, 280, 2, 0, 0 } },
+    { "Clear night",      { 120, 5, 0, 0.05, 30000, 0, 0, 0, 1 } },
+    { "Storm",            { 40, 18, 30, 0.70, 5000, 500, 2, 1, 0 } },
+};
+#define NPRESETS ((int)(sizeof PRESETS / sizeof PRESETS[0]))
+
+static void free_flight(void)
+{
+    static int ap = 0, wx = 0, pl = 0, end = 0;
+    int row = 0, k;
+    for (;;) {
+        char t[100];
+        int i;
+        frame("Free Flight");
+        scr_put(3, 4, "Fly anywhere, land anywhere. Nothing is scored for the boards.", ATTR(GRAY, BLACK));
+        scr_put(3, 6, "Start at", ATTR(row == 0 ? YELLOW : GRAY, BLACK));
+        {
+            RunwayEnd e;
+            runway_end(ap, end, &e);
+            snprintf(t, sizeof t, "\xAE %s, runway %s \xAF", g_ap[ap].name, e.num);
+        }
+        scr_put(16, 6, t, ATTR(row == 0 ? BLACK : WHITE, row == 0 ? CYAN : BLACK));
+        scr_put(3, 7, "Weather", ATTR(row == 1 ? YELLOW : GRAY, BLACK));
+        snprintf(t, sizeof t, "\xAE %s \xAF", PRESETS[wx].name);
+        scr_put(16, 7, t, ATTR(row == 1 ? BLACK : WHITE, row == 1 ? CYAN : BLACK));
+        scr_put(3, 8, "Aircraft", ATTR(row == 2 ? YELLOW : GRAY, BLACK));
+        snprintf(t, sizeof t, "\xAE %s \xAF", g_planes[pl].name);
+        scr_put(16, 8, t, ATTR(row == 2 ? BLACK : WHITE, row == 2 ? CYAN : BLACK));
+        scr_put(3, 10, g_planes[pl].blurb, ATTR(DGRAY, BLACK));
+        scr_put(3, 12, "Airfields of the Saltwind Coast:", ATTR(YELLOW, BLACK));
+        for (i = 0; i < AIRPORT_COUNT; i++) {
+            char el[16];
+            comma((long)floor(g_ap[i].elev * FT_PER_M + 0.5), el, sizeof el);
+            scr_printf(5, 13 + i, ATTR(GRAY, BLACK), "%s  %-13s %5d m runway   %s ft", g_ap[i].code, g_ap[i].name, (int)g_ap[i].len, el);
+        }
+        scr_put(5, 19, "The Heron unlocks with mission 4, the Swift with mission 6.", ATTR(DGRAY, BLACK));
+        footer("Up/Down choose   Left/Right change   ENTER fly   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == KEY_UP) row = (row + 2) % 3;
+        else if (k == KEY_DOWN) row = (row + 1) % 3;
+        else if (k == KEY_LEFT || k == KEY_RIGHT) {
+            int d = k == KEY_RIGHT ? 1 : -1;
+            if (row == 0) {
+                int idx = ap * 2 + end + d;
+                idx = (idx + AIRPORT_COUNT * 2) % (AIRPORT_COUNT * 2);
+                ap = idx / 2; end = idx % 2;
+            } else if (row == 1) wx = (wx + d + NPRESETS) % NPRESETS;
+            else {
+                int tries;
+                for (tries = 0; tries < PLANE_COUNT; tries++) {
+                    pl = (pl + d + PLANE_COUNT) % PLANE_COUNT;
+                    if (plane_unlocked(&g_pilot, pl)) break;
+                }
+            }
+        } else if (k == KEY_ENTER || k == ' ') {
+            Mission m;
+            FlightResult r;
+            char title[64];
+            memset(&m, 0, sizeof m);
+            m.name = "Free Flight"; m.place = g_ap[ap].name; m.brief = "";
+            m.plane = pl; m.start_ap = ap; m.start_end = end; m.target = -1;
+            m.wx = PRESETS[wx].w;
+            snprintf(title, sizeof title, "Free Flight from %s", g_ap[ap].name);
+            fly(&m, title, 1, &g_pilot, &r);
+            if (!term_online()) return;
+            if (r.outcome != OUT_QUIT) show_result(title, &r, 0, g_pilot.career, 0, 0);
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  leaderboards                                                       */
+/* ------------------------------------------------------------------ */
+static void show_interbbs(void)
+{
+    static const char *BOARDS[2] = { IBBS_CAREER, IBBS_DAILY };
+    static const char *NAMES[2] = { "Career points", "Best Daily Challenge landing" };
+    int which = 0;
+    for (;;) {
+        IbbsRow rows[15];
+        long age;
+        int n = ibbs_board(BOARDS[which], rows, 15, &age), i, k;
+        frame("InterBBS");
+        scr_printf(3, 4, ATTR(YELLOW, BLACK), "A-Net Score Hub: %s", NAMES[which]);
+        if (!n) scr_put(5, 6, "No scores yet: the board is fetched when the door starts and ends.", ATTR(DGRAY, BLACK));
+        for (i = 0; i < n; i++)
+            scr_printf(5, 6 + i, ATTR(i == 0 ? WHITE : GRAY, BLACK), "%2d. %-24.24s %-28.28s %7ld", i + 1, rows[i].player, rows[i].bbs, rows[i].score);
+        if (age >= 0) scr_printf(3, 22, ATTR(DGRAY, BLACK), "Fetched %ld minute%s ago.", age / 60, age / 60 == 1 ? "" : "s");
+        footer("Left/Right other board   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == KEY_LEFT || k == KEY_RIGHT) which = !which;
+    }
+}
+
+static void show_boards(void)
+{
+    int page = 0;                       /* 0 career, 1..8 missions, 9 today */
+    for (;;) {
+        BoardEntry e[BOARD_MAX];
+        char key[40], title[80];
+        int n, i, k;
+        if (page == 0) { snprintf(key, sizeof key, "%s", BOARD_CAREER); snprintf(title, sizeof title, "Career points"); }
+        else if (page <= MISSION_COUNT) { board_key_mission(page - 1, key, sizeof key); snprintf(title, sizeof title, "Mission %d: %s", page, g_missions[page - 1].name); }
+        else { board_key_daily(today(), key, sizeof key); snprintf(title, sizeof title, "Today's Daily Challenge"); }
+        n = board_load(key, e, BOARD_MAX);
+        frame("Leaderboards");
+        scr_printf(3, 4, ATTR(YELLOW, BLACK), "%s", title);
+        scr_printf(60, 4, ATTR(DGRAY, BLACK), "page %d of %d", page + 1, MISSION_COUNT + 2);
+        for (i = 0; i < n; i++) {
+            char d[16];
+            snprintf(d, sizeof d, "%04ld-%02ld-%02ld", e[i].date / 10000, (e[i].date / 100) % 100, e[i].date % 100);
+            scr_printf(5, 6 + i, ATTR(!strcmp(e[i].name, g_pilot.name) ? LGREEN : i == 0 ? WHITE : GRAY, BLACK),
+                       "%2d. %-28.28s %6ld  %-3s %s", i + 1, e[i].name, e[i].value, page == 0 ? pilot_rank(e[i].value) : grade_letter(e[i].value), page == 0 ? "" : d);
+        }
+        if (!n) scr_put(5, 6, "No scores yet.", ATTR(DGRAY, BLACK));
+        footer(ibbs_enabled() ? "Left/Right other boards   I InterBBS   Q back" : "Left/Right other boards   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == KEY_RIGHT || k == KEY_DOWN || k == ' ') page = (page + 1) % (MISSION_COUNT + 2);
+        else if (k == KEY_LEFT || k == KEY_UP) page = (page + MISSION_COUNT + 1) % (MISSION_COUNT + 2);
+        else if (k == 'I' && ibbs_enabled()) show_interbbs();
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  help and settings                                                  */
+/* ------------------------------------------------------------------ */
+static const char *const HELP[] = {
+    "\x01" "FLYING",
+    "You fly by attitude, like a real pilot: the arrows set where the nose",
+    "points and how far the wings are banked, and the aeroplane holds it.",
+    "",
+    "  \x02" "Down\x03 nose up      \x02Up\x03 nose down     (Settings can swap them)",
+    "  \x02Left / Right\x03 bank (in the air) or steer (on the ground)",
+    "  \x02Space\x03 roll the wings level",
+    "  \x02" "A\x03 more power      \x02Z\x03 less power",
+    "  \x02" "F\x03 flaps down      \x02R\x03 flaps up       \x02G\x03 gear up/down (Swift)",
+    "  \x02" "B\x03 brakes on/off   \x02V\x03 cockpit or side view   \x02H\x03 flight-path marker",
+    "  \x02T\x03 speed up time in the cruise   \x02P\x03 pause   \x02Q\x03 abandon the flight",
+    "",
+    "Pitch controls the airspeed: nose down to go faster, up to slow down.",
+    "Power controls climbing: more power climbs, less descends. Too slow,",
+    "or the nose too high, and the wing stalls: lower the nose at once!",
+    "",
+    "\x01" "LANDING",
+    "Line up with the runway a few kilometres out. Flaps down, slow to the",
+    "approach speed shown in the briefing, and come down the 3 degree glide",
+    "path. The PAPI lights left of the runway show two white and two red when",
+    "you're on it; all white is too high, all red too low. ALIGN and GLIDE on",
+    "the panel say the same. Over the runway: power off, raise the nose a",
+    "touch (the flare), and let it settle. Then brakes on (B).",
+    "",
+    "\x01" "THE PANEL",
+    "  SPEED in knots, green when it's safe, red near a stall",
+    "  ALT above the sea, AGL above the ground, CLIMB in feet per minute",
+    "  The \xAF line names the runway you're lined up for, and how far it is.",
+    "  The green marker in the cockpit view (H) shows where you're really going.",
+    "",
+    "\x01" "SCORING",
+    "Every landing is graded out of 1000: how gently (300), where on the",
+    "runway (200), on the centre line (150), lined up (100), stopped on the",
+    "runway (100), and a steady approach at the right speed (150).",
+    "Your career is the sum of your best score on each mission. Better",
+    "careers earn ranks, from Student Pilot to Ace of the Coast. Missions",
+    "unlock one by one, and the Daily Challenge is the same for everyone.",
+};
+
+static void show_help(void)
+{
+    int n = (int)(sizeof HELP / sizeof HELP[0]), first = 0, per = 19;
+    for (;;) {
+        int i, k, y = 3;
+        frame("Help");
+        for (i = first; i < n && i < first + per; i++, y++) {
+            const char *s = HELP[i];
+            int x = 3;
+            uint8_t a = ATTR(GRAY, BLACK);
+            if (*s == 1) { scr_put(3, y, s + 1, ATTR(YELLOW, BLACK)); continue; }
+            for (; *s; s++) {
+                if (*s == 2) { a = ATTR(WHITE, BLACK); continue; }
+                if (*s == 3) { a = ATTR(GRAY, BLACK); continue; }
+                scr_putc(x++, y, (unsigned char)*s, a);
+            }
+        }
+        footer(first + per < n ? "Down / Space: more   any other key: back" : first ? "Up: previous page   any other key: back" : "Any key: back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE) return;
+        if ((k == KEY_DOWN || k == ' ' || k == KEY_ENTER) && first + per < n) { first += per; continue; }
+        if (k == KEY_UP && first) { first = first >= per ? first - per : 0; continue; }
+        return;
+    }
+}
+
+static void settings(void)
+{
+    for (;;) {
+        int k;
+        frame("Settings");
+        scr_put(3, 4, "[1] Pitch keys:", ATTR(GRAY, BLACK));
+        scr_put(20, 4, g_pilot.invert ? "Up arrow raises the nose" : "Up arrow lowers the nose (like a real stick)", ATTR(WHITE, BLACK));
+        scr_put(3, 5, "[2] Flight-path marker:", ATTR(GRAY, BLACK));
+        scr_put(27, 5, g_pilot.hud ? "on" : "off", ATTR(WHITE, BLACK));
+        footer("1 or 2 to change   Q back");
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
+        if (k == '1') g_pilot.invert = !g_pilot.invert;
+        if (k == '2') g_pilot.hud = !g_pilot.hud;
+        pilot_save(&g_pilot);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  title                                                              */
+/* ------------------------------------------------------------------ */
+enum { M_MISSIONS, M_DAILY, M_FREE, M_BOARDS, M_HELP, M_SETTINGS, M_QUIT, M_COUNT };
+static const char *const MENU[M_COUNT] = { "[M]issions", "[D]aily", "[F]ree flight", "[L]eaders", "[H]elp", "[S]ettings", "[Q]uit" };
+static const char MENU_KEYS[M_COUNT] = { 'M', 'D', 'F', 'L', 'H', 'S', 'Q' };
+
+static void draw_title(int sel, double t)
+{
+    char line[100], c[24];
+    int i, x, done = 0;
+    view_title(t);
+    {
+        int tw = gfx_text_w2("ANETFLIGHT", 1), x0 = (PX_W - tw) / 2 - 3;
+        gfx_rect(x0, 0, tw + 6, 18, BLUE);                    /* a clean banner behind the name */
+        gfx_hline(18, x0, x0 + tw + 5, LBLUE);
+    }
+    gfx_text_center2(2, "ANETFLIGHT", 1, 2, YELLOW, BLACK);
+    {
+        int x, y;                                            /* gold: a bright top, a darker foot */
+        for (y = 2; y < 16; y++)
+            for (x = 0; x < PX_W; x++)
+                if (g_px[y][x] == YELLOW) g_px[y][x] = y < 4 ? WHITE : y >= 13 ? BROWN : YELLOW;
+    }
+    gfx_resolve(2);
+    for (x = 1; x <= SCR_W; x++) scr_putc(x, 1, ' ', ATTR(WHITE, BLUE));
+    scr_put(2, 1, "\xFE ANetFLIGHT", ATTR(YELLOW, BLUE));
+    scr_put(SCR_W - 30, 1, "flying over the Saltwind Coast", ATTR(LCYAN, BLUE));
+    scr_fill(1, 19, 80, 5, ' ', ATTR(GRAY, BLACK));
+    for (i = 0; i < MISSION_COUNT; i++) done += (g_pilot.done >> i) & 1;
+    comma(g_pilot.career, c, sizeof c);
+    snprintf(line, sizeof line, "%s  -  %s  -  %s career points  -  %d of %d missions", g_pilot.name, pilot_rank(g_pilot.career), c, done, MISSION_COUNT);
+    scr_put((80 - (int)strlen(line)) / 2, 20, line, ATTR(LCYAN, BLACK));
+    for (i = 0, x = 3; i < M_COUNT; i++) { key_label(x, 22, MENU[i], i == sel); x += (int)strlen(MENU[i]) + 2; }
+    snprintf(line, sizeof line, "ANetFLIGHT v%s  -  by StingRay, A-Net Online BBS", ANETFLIGHT_VERSION);
+    scr_put((80 - (int)strlen(line)) / 2, 23, line, ATTR(DGRAY, BLACK));
+}
+
+static void title_loop(void)
+{
+    int sel = 0;
+    double t = 0;
+    for (;;) {
+        int k, i, pick = -1;
+        draw_title(sel, t);
+        scr_flush();
+        k = wait_key(MENU_IDLE_MS);
+        t += 1.0;
+        if (k == KEY_NONE) return;
+        if (k == KEY_LEFT || k == KEY_UP) sel = (sel + M_COUNT - 1) % M_COUNT;
+        else if (k == KEY_RIGHT || k == KEY_DOWN) sel = (sel + 1) % M_COUNT;
+        else if (k == KEY_ENTER || k == ' ') pick = sel;
+        else if (k == KEY_ESC) pick = M_QUIT;
+        else for (i = 0; i < M_COUNT; i++) if (k == MENU_KEYS[i]) pick = i;
+        if (pick < 0) continue;
+        sel = pick;
+        switch (pick) {
+            case M_MISSIONS: missions_menu(); break;
+            case M_DAILY:    daily_menu(); break;
+            case M_FREE:     free_flight(); break;
+            case M_BOARDS:   show_boards(); break;
+            case M_HELP:     show_help(); break;
+            case M_SETTINGS: settings(); break;
+            case M_QUIT:     return;
+        }
+        if (!term_online()) return;
+    }
+}
+
+static void goodbye(void)
+{
+    frame(NULL);
+    gfx_clear(BLACK);
+    gfx_text_center2(4, "BLUE SKIES", 1, 2, LCYAN, BLUE);
+    gfx_resolve(3);
+    scr_center(21, "ANetFLIGHT - A-Net Online BBS", ATTR(DGRAY, BLACK));
+    scr_flush();
+    term_sleep(1200);
+}
+
+/* OpenDoors calls this on every exit, a dropped line included */
+static void before_exit(void)
+{
+    if (g_have_pilot) pilot_save(&g_pilot);
+    ibbs_spawn_sync();
+    term_shutdown();
+}
+
+int main(int argc, char *argv[])
+{
+    char name[40] = "Pilot";
+#ifdef _WIN32
+    _mkdir("data");
+#else
+    mkdir("data", 0755);
+#endif
+    if (argc == 2 && (!strcmp(argv[1], "--version") || !strcmp(argv[1], "-V"))) {
+        printf("ANetFLIGHT v%s\n", ANETFLIGHT_VERSION);
+        return 0;
+    }
+    {
+        int rc = ibbs_cli(argc, argv);       /* --enroll / --sync / --interbbs-test */
+        if (rc >= 0) return rc;
+    }
+    fix_drop_file(argc, argv);
+    od_parse_cmd_line(argc, argv);
+    od_control.od_disable |= DIS_NAME_PROMPT | DIS_BPS_SETTING;
+    snprintf(od_control.od_prog_name, sizeof od_control.od_prog_name, "ANetFLIGHT");
+    od_init();
+    if (g_fixed_drop[0]) remove(g_fixed_drop);
+    od_control.od_page_pausing = FALSE;
+    od_control.od_inactivity = 0;      /* our own idle timers: a long glide is not idleness */
+    od_set_statusline(STATUS_NONE);
+    od_control.od_before_exit = before_exit;
+
+    if (od_control.user_handle[0]) snprintf(name, sizeof name, "%s", od_control.user_handle);
+    else if (od_control.user_name[0]) snprintf(name, sizeof name, "%s", od_control.user_name);
+
+    if (!od_control.user_ansi && !od_control.user_avatar && !od_control.user_rip) {
+        od_disp_str("\r\nANetFLIGHT needs an ANSI terminal (80x24).\r\n"
+                    "Press C to try anyway, any other key to go back.\r\n");
+        if ((od_get_key(TRUE) | 0x20) != 'c') od_exit(0, FALSE);
+    }
+
+    world_init();
+    pilot_load(name, &g_pilot);
+    g_have_pilot = 1;
+    ibbs_spawn_sync();
+    term_init();
+    title_loop();
+    if (term_online()) goodbye();
+    od_exit(0, FALSE);
+    return 0;
+}
