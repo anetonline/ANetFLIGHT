@@ -1,60 +1,154 @@
 /* ANetFLIGHT -- pixel layer. See gfx.h. */
 #include "gfx.h"
 #include "term.h"
+#include "hd.h"
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
-uint8_t g_px[PX_H][PX_W];
+Color g_px[PX_H][PX_W];
 
-void gfx_clear(uint8_t c) { memset(g_px, c, sizeof g_px); }
+void gfx_clear(Color c)
+{
+    int x, y;
+    for (y = 0; y < PX_H; y++) for (x = 0; x < PX_W; x++) g_px[y][x] = c;
+}
 
-void gfx_plot(int x, int y, uint8_t c)
+void gfx_plot(int x, int y, Color c)
 {
     if (x >= 0 && x < PX_W && y >= 0 && y < PX_H) g_px[y][x] = c;
 }
 
-void gfx_hline(int y, int x0, int x1, uint8_t c)
+void gfx_hline(int y, int x0, int x1, Color c)
 {
     if (y < 0 || y >= PX_H) return;
     if (x0 < 0) x0 = 0;
     if (x1 >= PX_W) x1 = PX_W - 1;
-    if (x0 > x1) return;
-    memset(&g_px[y][x0], c, (size_t)(x1 - x0 + 1));
+    for (; x0 <= x1; x0++) g_px[y][x0] = c;
 }
 
-void gfx_rect(int x, int y, int w, int h, uint8_t c)
+void gfx_rect(int x, int y, int w, int h, Color c)
 {
     int j;
     for (j = 0; j < h; j++) gfx_hline(y + j, x, x + w - 1, c);
 }
 
-/* Two pixels per cell.  The background of a cell can only be one of the 8
- * dark colors, so a bright lower pixel goes in the foreground of a lower
- * half block instead.  When both are bright the cell can show only one of
- * them: it becomes a full block of whichever pixel is the thin feature (the
- * one unlike its neighbour outside the cell), so an edge moves half a pixel
- * rather than a third colour appearing that isn't in the picture. */
-void gfx_resolve(int first_row)
+/* HD sprites queued for this frame */
+typedef struct { int dx, dy, sx, sy, sw, sh, zoom, flip; } HdBlit;
+#define MAXHD 64
+static int g_hd = 0, g_nhb = 0;
+static HdBlit g_hb[MAXHD];
+
+void gfx_set_hd(int on) { g_hd = !!on; g_nhb = 0; }
+int  gfx_hd(void) { return g_hd; }
+
+void gfx_hd_add(int id, int X, int Y, int zoom, int flip)
 {
-    int x, r;
-    for (r = 0; r < PX_H / 2; r++) {
+    const HdRect *r = &g_hd_rect[id];
+    HdBlit h;
+    int k;
+    if (!g_hd || g_nhb >= MAXHD || zoom < 1) return;
+    h.sx = r->x; h.sy = r->y; h.sw = r->w; h.sh = r->h; h.zoom = zoom; h.flip = flip;
+    h.dx = X + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom;
+    h.dy = Y + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom;
+    /* clipped to the view, a whole source pixel at a time (a mirrored
+     * sprite loses the other end of its source) */
+    if (h.dy < 0) { k = (-h.dy + zoom - 1) / zoom; if (!(flip & 2)) h.sy += k; h.sh -= k; h.dy += k * zoom; }
+    if (h.dy + h.sh * zoom > PX_H * 8) { k = (h.dy + h.sh * zoom - PX_H * 8 + zoom - 1) / zoom; if (flip & 2) h.sy += k; h.sh -= k; }
+    if (h.dx < 0) { k = (-h.dx + zoom - 1) / zoom; if (!(flip & 1)) h.sx += k; h.sw -= k; h.dx += k * zoom; }
+    if (h.dx + h.sw * zoom > PX_W * 8) { k = (h.dx + h.sw * zoom - PX_W * 8 + zoom - 1) / zoom; if (flip & 1) h.sx += k; h.sw -= k; }
+    if (h.sh <= 0 || h.sw <= 0) return;
+    g_hb[g_nhb++] = h;
+}
+
+void gfx_hd_screen(int id, int X, int Y, int zoom, int flip)
+{
+    const HdRect *r = &g_hd_rect[id];
+    if (!g_hd || zoom < 1) return;
+    scr_blit(X + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom, Y + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom,
+             r->x, r->y, r->w, r->h, zoom, flip);
+}
+
+void gfx_hd_slice(int id, int X, int Y, int ox, int oy, int w, int h, int flip)
+{
+    const HdRect *r = &g_hd_rect[id];          /* sliced sprites are never cropped: frame == sheet rectangle */
+    if (!g_hd) return;
+    if (ox < 0) ox = 0;
+    if (oy < 0) oy = 0;
+    if (ox + w > r->w) w = r->w - ox;
+    if (oy + h > r->h) h = r->h - oy;
+    if (w <= 0 || h <= 0) return;
+    scr_blit(X, Y, r->x + ((flip & 1) ? r->w - ox - w : ox), r->y + oy, w, h, 1, flip);
+}
+
+/* A quarter turn of needles in HD_NEEDLE_STEPS steps; the other quarters
+ * are the same images mirrored. */
+void gfx_hd_needle(int first, int X, int Y, double deg)
+{
+    int q, i, flip;
+    double a;
+    deg = fmod(deg, 360.0);
+    if (deg < 0) deg += 360.0;
+    q = (int)(deg / 90.0);
+    a = deg - q * 90.0;
+    switch (q) {
+        case 0:  flip = 0; break;                     /* 0..90 */
+        case 1:  a = 90.0 - a; flip = 2; break;       /* 90..180: 180 - deg, upside down */
+        case 2:  flip = 3; break;                     /* 180..270: deg - 180, turned round */
+        default: a = 90.0 - a; flip = 1; break;       /* 270..360: 360 - deg, mirrored */
+    }
+    i = (int)floor(a / (90.0 / HD_NEEDLE_STEPS) + 0.5);
+    if (i > HD_NEEDLE_STEPS) i = HD_NEEDLE_STEPS;
+    gfx_hd_screen(first + i, X, Y, 1, flip);
+}
+
+/* Two pixels per cell.  In 256 / 24-bit color either half can be any
+ * color.  In 16 colors a cell's background is one of the 8 dark colors
+ * (all 16 with SyncTERM's bright backgrounds), so a bright lower pixel
+ * goes in the foreground of a lower half block instead.  When both are
+ * bright and there are no bright backgrounds the cell can show only one of
+ * them: it becomes a full block of whichever pixel is the thin feature
+ * (the one unlike its neighbor outside the cell), so an edge moves half a
+ * pixel rather than a third color appearing that isn't in the picture. */
+void gfx_resolve(int first_row) { gfx_resolve_rows(first_row, PX_H); }
+
+void gfx_resolve_rows(int first_row, int px_rows)
+{
+    int x, r, i, ice = scr_ice_ok(), rich = term_256();
+    if (px_rows > PX_H) px_rows = PX_H;
+    for (r = 0; r < px_rows / 2; r++) {
         for (x = 0; x < PX_W; x++) {
-            uint8_t t = g_px[r * 2][x], b = g_px[r * 2 + 1][x];
+            Color tc = g_px[r * 2][x], bc = g_px[r * 2 + 1][x];
+            uint8_t t, b;
+            if (rich) {
+                if (tc == bc) scr_putc2(x + 1, first_row + r, ' ', GRAY, tc);
+                else scr_putc2(x + 1, first_row + r, 0xDF, tc, bc);
+                continue;
+            }
+            t = tc < 16 ? (uint8_t)tc : term_dos_of(term_x256_of(tc));
+            b = bc < 16 ? (uint8_t)bc : term_dos_of(term_x256_of(bc));
             if (t == b) {
                 if (t < 8) scr_putc(x + 1, first_row + r, ' ', ATTR(GRAY, t));
                 else       scr_putc(x + 1, first_row + r, 0xDB, ATTR(t, BLACK));
-            } else if (b < 8) {
+            } else if (ice || b < 8) {
                 scr_putc(x + 1, first_row + r, 0xDF, ATTR(t, b));
             } else if (t < 8) {
                 scr_putc(x + 1, first_row + r, 0xDC, ATTR(b, t));
             } else {
-                uint8_t above = r > 0 ? g_px[r * 2 - 1][x] : t;
-                uint8_t below = r * 2 + 2 < PX_H ? g_px[r * 2 + 2][x] : b;
+                Color ac = r > 0 ? g_px[r * 2 - 1][x] : tc, wc = r * 2 + 2 < PX_H ? g_px[r * 2 + 2][x] : bc;
+                uint8_t above = ac < 16 ? (uint8_t)ac : term_dos_of(term_x256_of(ac));
+                uint8_t below = wc < 16 ? (uint8_t)wc : term_dos_of(term_x256_of(wc));
                 uint8_t keep = (t != above && b == below) ? t : (b != below && t == above) ? b : t;
                 scr_putc(x + 1, first_row + r, 0xDB, ATTR(keep, BLACK));
             }
         }
     }
+    term_blit_clear();                               /* this frame's sprites, over the cells just drawn */
+    for (i = 0; i < g_nhb; i++) {
+        const HdBlit *h = &g_hb[i];
+        scr_blit(h->dx, h->dy + (first_row - 1) * 16, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
+    }
+    g_nhb = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -70,7 +164,7 @@ static int hexval(char ch)
 }
 
 static void sprite_draw(const Sprite *s, int cx, int bottom_y, int dest_w, int clip_y,
-                        int mono, uint8_t a, uint8_t b, uint8_t c)
+                        int mono, Color a, Color b, Color c)
 {
     int dest_h, dx, dy, x0, y0, sw = gfx_sprite_w(s);
     if (dest_w < 1) return;
@@ -88,7 +182,8 @@ static void sprite_draw(const Sprite *s, int cx, int bottom_y, int dest_w, int c
         sy = dy * s->h / dest_h;
         row = s->rows[sy];
         for (dx = 0; dx < dest_w; dx++) {
-            int x = x0 + dx, v;
+            int x = x0 + dx;
+            Color v;
             char ch;
             if (x < 0 || x >= PX_W) continue;
             ch = row[dx * sw / dest_w];
@@ -97,19 +192,20 @@ static void sprite_draw(const Sprite *s, int cx, int bottom_y, int dest_w, int c
             if (ch == 'C') v = a;
             else if (ch == 'D') v = b;
             else if (ch == 'E') v = c;
-            else v = hexval(ch);
-            if (v >= 0) g_px[y][x] = (uint8_t)v;
+            else if (hexval(ch) >= 0) v = (Color)hexval(ch);
+            else continue;
+            g_px[y][x] = v;
         }
     }
 }
 
 void gfx_sprite(const Sprite *s, int cx, int bottom_y, int dest_w, int clip_y,
-                uint8_t main_c, uint8_t dark_c, uint8_t trim_c)
+                Color main_c, Color dark_c, Color trim_c)
 {
     sprite_draw(s, cx, bottom_y, dest_w, clip_y, 0, main_c, dark_c, trim_c);
 }
 
-void gfx_sprite_mono(const Sprite *s, int cx, int bottom_y, int dest_w, int clip_y, uint8_t c)
+void gfx_sprite_mono(const Sprite *s, int cx, int bottom_y, int dest_w, int clip_y, Color c)
 {
     sprite_draw(s, cx, bottom_y, dest_w, clip_y, 1, c, c, c);
 }
@@ -167,12 +263,12 @@ int gfx_text_w2(const char *s, int sx)
     return n ? n * 6 * sx - sx : 0;
 }
 
-int gfx_text(int x, int y, const char *s, int scale, uint8_t c, uint8_t shadow)
+int gfx_text(int x, int y, const char *s, int scale, Color c, Color shadow)
 {
     return gfx_text2(x, y, s, scale, scale, c, shadow);
 }
 
-int gfx_text2(int x, int y, const char *s, int sx, int sy, uint8_t c, uint8_t shadow)
+int gfx_text2(int x, int y, const char *s, int sx, int sy, Color c, Color shadow)
 {
     int x0 = x, pass;
     for (pass = shadow == PX_NONE ? 1 : 0; pass < 2; pass++) {
@@ -193,12 +289,12 @@ int gfx_text2(int x, int y, const char *s, int sx, int sy, uint8_t c, uint8_t sh
     return (int)strlen(s) * 6 * sx;
 }
 
-void gfx_text_center2(int y, const char *s, int sx, int sy, uint8_t c, uint8_t shadow)
+void gfx_text_center2(int y, const char *s, int sx, int sy, Color c, Color shadow)
 {
     gfx_text2((PX_W - gfx_text_w2(s, sx)) / 2, y, s, sx, sy, c, shadow);
 }
 
-void gfx_text_center(int y, const char *s, int scale, uint8_t c, uint8_t shadow)
+void gfx_text_center(int y, const char *s, int scale, Color c, Color shadow)
 {
     gfx_text((PX_W - gfx_text_w(s, scale)) / 2, y, s, scale, c, shadow);
 }

@@ -28,7 +28,7 @@ enum { OUT_LANDED, OUT_CRASHED, OUT_QUIT, OUT_HANGUP, OUT_WRONG, OUT_FIELD, OUT_
 typedef struct {
     int outcome;
     long score;
-    int part[6];                       /* smooth, zone, centre line, lined up, stopped, approach */
+    int part[6];                       /* smooth, zone, center line, lined up, stopped, approach */
     double fpm, along, across, align, kt;
     long secs;
     int ap;                            /* where you came to rest */

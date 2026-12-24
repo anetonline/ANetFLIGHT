@@ -1,9 +1,9 @@
 /* ANetFLIGHT -- aircraft and the flight model.
  *
  * The player flies by attitude: the arrow keys set the pitch and bank the
- * aeroplane holds, the way a real pilot holds an attitude with the stick,
+ * airplane holds, the way a real pilot holds an attitude with the stick,
  * and the physics (lift, drag, thrust, weight, wind) decide what the
- * aeroplane then does: where it goes, how fast, whether it climbs, and
+ * airplane then does: where it goes, how fast, whether it climbs, and
  * whether the wing stalls.  On the ground the left/right keys steer. */
 #ifndef ANF_SIM_H
 #define ANF_SIM_H
@@ -30,21 +30,21 @@ extern const Plane g_planes[PLANE_COUNT];
 typedef struct {
     double wind_dir, wind_kt, gust_kt; /* from; steady; peak in gusts */
     double turb;                       /* 0 calm .. 1 rough */
-    double vis;                        /* visibility, metres */
-    double ceiling;                    /* cloud base above sea level, metres; 0 none */
+    double vis;                        /* visibility, meters */
+    double ceiling;                    /* cloud base above sea level, meters; 0 none */
     int    clouds;                     /* 0 clear, 1 scattered, 2 overcast */
     int    rain, night;
 } Weather;
 
 typedef struct {
     const Plane *pl;
-    double x, y, z;                    /* wheels, metres */
+    double x, y, z;                    /* wheels, meters */
     double V;                          /* airspeed, m/s */
     double gamma, hdg, theta, phi;     /* radians: flight path (air), heading, pitch, bank */
     double theta_t, phi_t;             /* what the pilot is holding */
     double thr;                        /* 0..1 */
     int    flaps, gear_down, brakes, engine;
-    double fuel;                       /* litres */
+    double fuel;                       /* liters */
     int    on_ground;
     double gs;                         /* ground roll speed along the heading, m/s */
     double vx, vy, vz;                 /* ground velocity */
@@ -53,7 +53,7 @@ typedef struct {
     double agl, t;
     int    surface;                    /* under the wheels */
     double gust, gust_tgt, wvert, wvert_tgt, turb_p, turb_r;
-    double wx, wy;                     /* wind now (towards), m/s */
+    double wx, wy;                     /* wind now (toward), m/s */
     /* events, cleared by the caller */
     int    ev_touchdown, ev_liftoff, ev_crash;
     char   crash_why[64];

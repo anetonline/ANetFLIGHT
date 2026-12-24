@@ -4,6 +4,9 @@
 #include "view.h"
 #include "gfx.h"
 #include "term.h"
+#include "caps.h"
+#include "hd.h"
+#include "snd.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +21,7 @@
 const Mission g_missions[MISSION_COUNT] = {
     { "First Hop", "Harbor Point to Gull Island",
       "Your first solo! Take off from Harbor Point on runway 09 and land on\n"
-      "the strip at Gull Island, five kilometres straight ahead across the bay.\n"
+      "the strip at Gull Island, five kilometers straight ahead across the bay.\n"
       "\n"
       "Full power (A), and at 52 knots raise the nose (Down arrow) to about\n"
       "8 degrees. Climb at 65 knots. Over the bay, ease the power back and let\n"
@@ -30,11 +33,11 @@ const Mission g_missions[MISSION_COUNT] = {
       { 90, 4, 0, 0.05, 30000, 1200, 1, 0, 0 } },
     { "Pattern Work", "Harbor Point circuit",
       "Take off, climb to 1,000 feet, fly a circuit and land back at Harbor\n"
-      "Point. Either end of the runway will do: the wind favours 27.\n"
+      "Point. Either end of the runway will do: the wind favors 27.\n"
       "\n"
       "Turn with the Left and Right arrows (bank) and SPACE to roll level.\n"
       "Climb out, turn round, fly back along the coast downwind, then turn in\n"
-      "to line up with the runway a couple of kilometres out. The ALIGN and\n"
+      "to line up with the runway a couple of kilometers out. The ALIGN and\n"
       "GLIDE needles on the panel help, and V switches to the side view.\n"
       "You must reach 1,000 feet and fly 2 km from the field first.",
       PL_PIPIT, 0, AP_HARBOR, 0, 0, 0, 0, 0, 0, AP_HARBOR, 1, 0,
@@ -51,7 +54,7 @@ const Mission g_missions[MISSION_COUNT] = {
       { 360, 13, 21, 0.30, 25000, 1300, 1, 0, 0 } },
     { "Cedar Ridge Mail", "the strip behind the ridge",
       "The mail for Cedar Ridge goes in the bush plane. The strip is only\n"
-      "550 metres long and sits on a shelf in the hills, just past a high\n"
+      "550 meters long and sits on a shelf in the hills, just past a high\n"
       "ridge. Clear the ridge, then get down quickly: full flaps, power back,\n"
       "nose down, and keep the speed near 55 knots.\n"
       "\n"
@@ -61,13 +64,13 @@ const Mission g_missions[MISSION_COUNT] = {
       PL_HERON, 1, 0, 0, 6000, 9500, 4900, 90, 90, AP_CEDAR, 0, 0,
       { 80, 10, 16, 0.45, 25000, 2400, 1, 0, 0 } },
     { "Fog at Port Alder", "instrument approach, runway 27",
-      "Port Alder is fogged in: cloud down to 850 feet, and two kilometres\n"
+      "Port Alder is fogged in: cloud down to 850 feet, and two kilometers\n"
       "of visibility below that. You can't see the runway, so fly the needles.\n"
       "\n"
-      "ALIGN shows the runway's centre line: fly towards the needle, so if it\n"
+      "ALIGN shows the runway's center line: fly toward the needle, so if it\n"
       "is to the left, turn a little left. GLIDE shows the glide path: if it\n"
       "says HIGH, ease the nose down; LOW, ease it up and add power. Keep the\n"
-      "needles centred and the runway's lights will appear out of the murk.",
+      "needles centered and the runway's lights will appear out of the murk.",
       PL_PIPIT, 1, 0, 0, -8500, 1800, 2000, 270, 85, AP_ALDER, 0, 0,
       { 250, 6, 0, 0.10, 2200, 260, 2, 0, 0 } },
     { "Night Freight", "Harbor Point to Saltmarsh",
@@ -226,7 +229,141 @@ static void draw_status(Flight *f)
     scr_put(SCR_W - (int)strlen(t), 1, t, ATTR(f->warp > 1 ? LCYAN : WHITE, BLUE));
 }
 
-static void draw_panel(Flight *f)
+/* the warnings (or the latest message) on row y, the keys under it */
+static void panel_bottom(Flight *f, int y)
+{
+    const Sim *s = &f->s;
+    const Plane *p = s->pl;
+    {
+        const char *warn = NULL;
+        int wc = LRED;
+        if (s->stall_warn && !s->on_ground) warn = (f->frames / 3) % 2 ? "** STALL **" : "   STALL   ";
+        else if (s->overspeed) warn = "OVERSPEED - nose up, power back";
+        else if (!s->on_ground && s->vz < -4 && s->agl < 120 && s->agl / -s->vz < 7) {
+            double along = 0, across = 0;
+            if (f->have_tgt) runway_local(&f->tgt, s->x, s->y, &along, &across);
+            if (!(f->have_tgt && along > -2500 && along < 300 && fabs(across) < 150 && s->vz > -6)) warn = "TERRAIN - PULL UP";
+        }
+        else if (p->retract && !s->gear_down && !s->on_ground && s->agl < 180 && s->thr < 0.4) warn = "GEAR UP! - press G";
+        else if (s->flap_overspeed) { warn = "Too fast for flaps"; wc = YELLOW; }
+        else if (!s->engine && !s->on_ground && !s->crashed) { warn = s->fuel <= 0 ? "OUT OF FUEL - glide!" : "ENGINE OUT - glide!"; wc = YELLOW; }
+        if (warn) {
+            scr_center(y, warn, ATTR(wc, BLACK));
+            /* the urgent ones beep (the stall has its horn) */
+            if (wc == LRED && !s->stall_warn && f->frames % 19 == 0) snd_sfx(SFX_WARN);
+        }
+        else if (f->msg_t > 0 && f->msg[0]) scr_center(y, f->msg, ATTR(f->msg_c, BLACK));
+    }
+    y++;                                              /* the keys */
+    scr_put(2, y, s->on_ground ? "Arrows steer/pitch  A/Z power  F/R flaps  B brakes  V view  P pause  Q quit"
+                               : "Arrows fly  SPC level  A/Z power  F/R flaps  G gear  V view  T time  P pause",
+            ATTR(DGRAY, BLACK));
+}
+
+
+/* ------------------------------------------------------------------ */
+/*  the HD panel: round gauges on rows 19-22, a read-out beside them   */
+/* ------------------------------------------------------------------ */
+#define PANEL_Y ((19 - 1) * 16)               /* screen pixels: the top of row 19 */
+static double rpm_of(const Sim *s)            /* 0 idle .. 1 full power; < 0 stopped */
+{
+    if (!s->engine || s->crashed) return -1;
+    return clampd(0.08 + 0.80 * s->thr + 0.25 * s->V / (s->pl->vne / KT_PER_MS), 0, 1);
+}
+
+static void draw_panel_hd(Flight *f)
+{
+    const Sim *s = &f->s;
+    const Plane *p = s->pl;
+    int plane = (int)(p - g_planes), x = 0;
+    double kt = s->V * KT_PER_MS, vs = s->vz * 60 * FT_PER_M, alt = s->z * FT_PER_M, rpm = rpm_of(s);
+    double stall = sim_stall_kt(s);
+    char t[40], a[24];
+    uint8_t spd_c = kt < stall * 1.1 && !s->on_ground ? LRED : kt > p->vne ? LRED : (s->flaps && kt > p->vfe) ? YELLOW : LGREEN;
+    int hdg = (int)floor(s->hdg / DEG + 0.5) % 360;
+
+    scr_fill(1, 19, 80, 6, ' ', ATTR(GRAY, BLACK));
+    /* the read-out, beside the gauges */
+    scr_fill(57, 19, 24, 4, ' ', ATTR(GRAY, BLUE));
+    scr_put(58, 19, "SPD", ATTR(LCYAN, BLUE));
+    scr_printf(62, 19, ATTR(spd_c == LGREEN ? WHITE : spd_c, BLUE), "%3d kt", (int)floor(kt + 0.5));
+    comma((long)floor(alt + 0.5), a, sizeof a);
+    scr_put(69, 19, "ALT", ATTR(LCYAN, BLUE));
+    scr_printf(73, 19, ATTR(WHITE, BLUE), "%6s", a);
+    scr_put(58, 20, "CLB", ATTR(LCYAN, BLUE));
+    scr_printf(62, 20, ATTR(vs < -1000 ? LRED : vs < -700 ? YELLOW : WHITE, BLUE), "%c%d", vs >= 0 ? '+' : '-', (int)fabs(floor(vs / 10 + 0.5) * 10));
+    scr_put(69, 20, "HDG", ATTR(LCYAN, BLUE));
+    scr_printf(73, 20, ATTR(WHITE, BLUE), "%03d\xF8", hdg == 0 ? 360 : hdg);
+    scr_printf(77, 20, ATTR(DGRAY, BLUE), "%s", s->on_ground ? "GND" : "");
+    if (f->have_tgt) {
+        double dx = f->tgt.x - s->x, dy = f->tgt.y - s->y, dist = sqrt(dx * dx + dy * dy);
+        snprintf(t, sizeof t, "\xAF %s %s", g_ap[f->tgt.ap].code, f->tgt.num);
+        scr_put(58, 21, t, ATTR(YELLOW, BLUE));
+        if (dist >= 10000) snprintf(t, sizeof t, "%3.0f km", dist / 1000); else snprintf(t, sizeof t, "%4.1f km", dist / 1000);
+        scr_put(67, 21, t, ATTR(WHITE, BLUE));
+    }
+    {
+        int wd = (int)floor(f->w.wind_dir + 0.5) % 360;
+        if (f->w.wind_kt < 1) snprintf(t, sizeof t, "calm");
+        else snprintf(t, sizeof t, "%03d/%d", wd == 0 ? 360 : wd, (int)f->w.wind_kt);
+        scr_put(75, 21, t, ATTR(LCYAN, BLUE));
+    }
+    snprintf(t, sizeof t, "F%d", s->flaps);
+    scr_put(58, 22, t, ATTR(s->flaps ? (s->flap_overspeed ? LRED : YELLOW) : GRAY, BLUE));
+    if (!p->retract) scr_put(61, 22, "FIXED", ATTR(GRAY, BLUE));
+    else scr_put(61, 22, s->gear_down ? "GEAR\x19" : "GEAR\x18", ATTR(s->gear_down ? LGREEN : (!s->on_ground && s->agl < 300 ? LRED : GRAY), BLUE));
+    scr_put(67, 22, s->brakes ? "BRK" : "   ", ATTR(LRED, BLUE));
+    scr_printf(71, 22, ATTR(s->fuel < p->fuel_l * 0.15 ? LRED : GRAY, BLUE), "FUEL %3d", (int)s->fuel);
+    panel_bottom(f, 23);
+
+    /* the gauges: faces, then what moves over them */
+    gfx_hd_screen(HD_ASI(plane), x, PANEL_Y, 1, 0);
+    {
+        int top = g_hd_asi_top[plane < 3 ? plane : 0];
+        gfx_hd_needle(HD_NLONG_0, x, PANEL_Y, -150 + 300 * clampd(kt, 0, top) / top);
+    }
+    x += HD_GAUGE;
+    {   /* the attitude: a strip banked by 5-degree steps, slid for pitch; left bank is right bank mirrored */
+        double roll = s->phi / DEG, pitch = s->theta / DEG;
+        int k = (int)floor(fabs(clampd(roll, -60, 60)) / 5.0 + 0.5), shift;
+        double c = cos(k * 5 * DEG);
+        shift = (int)floor(clampd(pitch, -15, 15) * HD_AI_PX_PER_DEG / c + 0.5);
+        if (shift > HD_AI_SHIFT) shift = HD_AI_SHIFT;
+        if (shift < -HD_AI_SHIFT) shift = -HD_AI_SHIFT;
+        gfx_hd_slice(HD_AIS_0 + k, x + (HD_GAUGE - HD_AI_HOLE) / 2, PANEL_Y + (HD_GAUGE - HD_AI_HOLE) / 2,
+                     0, HD_AI_SHIFT - shift, HD_AI_HOLE, HD_AI_HOLE, roll > 0 ? 1 : 0);
+        gfx_hd_screen(HD_AI, x, PANEL_Y, 1, 0);
+    }
+    x += HD_GAUGE;
+    gfx_hd_screen(HD_ALT, x, PANEL_Y, 1, 0);
+    gfx_hd_needle(HD_NSHORT_0, x, PANEL_Y, fmod(fmax(alt, 0), 10000.0) / 10000.0 * 360.0);
+    gfx_hd_needle(HD_NLONG_0, x, PANEL_Y, fmod(fmax(alt, 0), 1000.0) / 1000.0 * 360.0);
+    x += HD_GAUGE;
+    gfx_hd_screen(HD_VSI, x, PANEL_Y, 1, 0);
+    gfx_hd_needle(HD_NLONG_0, x, PANEL_Y, -90 + 170 * clampd(vs, -2000, 2000) / 2000);
+    x += HD_GAUGE;
+    gfx_hd_screen(HD_HDG, x, PANEL_Y, 1, 0);
+    if (f->have_tgt) gfx_hd_needle(HD_NBUG_0, x, PANEL_Y, atan2(f->tgt.x - s->x, f->tgt.y - s->y) / DEG);
+    gfx_hd_needle(HD_NLONG_0, x, PANEL_Y, s->hdg / DEG);
+    x += HD_GAUGE;
+    gfx_hd_screen(HD_NAV, x, PANEL_Y, 1, 0);
+    if (f->have_tgt) {
+        double along, across;
+        runway_local(&f->tgt, s->x, s->y, &along, &across);
+        if (along < 0 && -along < 16000) {
+            double loc = atan2(across, -along) / DEG;
+            double gsd = atan2(s->z - g_ap[f->tgt.ap].elev, -along) / DEG - g_ap[f->tgt.ap].gs;
+            /* right of the line: the needle sits left (fly to it); high: it sits low */
+            gfx_hd_screen(HD_NAVV, x + 31 - (int)floor(clampd(loc / 5.0, -1, 1) * 16 + 0.5), PANEL_Y + 12, 1, 0);
+            gfx_hd_screen(HD_NAVH, x + 12, PANEL_Y + 31 + (int)floor(clampd(gsd / 1.4, -1, 1) * 16 + 0.5), 1, 0);
+        }
+    }
+    x += HD_GAUGE;
+    gfx_hd_screen(HD_TACH, x, PANEL_Y, 1, 0);
+    gfx_hd_needle(HD_NLONG_0, x, PANEL_Y, -135 + 270 * (rpm < 0 ? 0 : 700 + 2000 * rpm) / 3000);
+}
+
+static void draw_panel_text(Flight *f)
 {
     const Sim *s = &f->s;
     const Plane *p = s->pl;
@@ -312,29 +449,13 @@ static void draw_panel(Flight *f)
         }
     }
 
-    /* row 4: warnings and messages */
-    y++;
-    {
-        const char *warn = NULL;
-        int wc = LRED;
-        if (s->stall_warn && !s->on_ground) warn = (f->frames / 3) % 2 ? "** STALL **" : "   STALL   ";
-        else if (s->overspeed) warn = "OVERSPEED - nose up, power back";
-        else if (!s->on_ground && s->vz < -4 && s->agl < 120 && s->agl / -s->vz < 7) {
-            double along = 0, across = 0;
-            if (f->have_tgt) runway_local(&f->tgt, s->x, s->y, &along, &across);
-            if (!(f->have_tgt && along > -2500 && along < 300 && fabs(across) < 150 && s->vz > -6)) warn = "TERRAIN - PULL UP";
-        }
-        else if (p->retract && !s->gear_down && !s->on_ground && s->agl < 180 && s->thr < 0.4) warn = "GEAR UP! - press G";
-        else if (s->flap_overspeed) { warn = "Too fast for flaps"; wc = YELLOW; }
-        else if (!s->engine && !s->on_ground && !s->crashed) { warn = s->fuel <= 0 ? "OUT OF FUEL - glide!" : "ENGINE OUT - glide!"; wc = YELLOW; }
-        if (warn) scr_center(y, warn, ATTR(wc, BLACK));
-        else if (f->msg_t > 0 && f->msg[0]) scr_center(y, f->msg, ATTR(f->msg_c, BLACK));
-    }
-    /* row 5: keys */
-    y++;
-    scr_put(2, y, s->on_ground ? "Arrows pitch/steer  A/Z power  F/R flaps  B brakes  V view  T time  P pause  Q quit"
-                               : "Arrows pitch/bank  SPACE level  A/Z power  F/R flaps  G gear  V view  T time  P pause",
-            ATTR(DGRAY, BLACK));
+    panel_bottom(f, y + 1);
+}
+
+static void draw_panel(Flight *f)
+{
+    if (gfx_hd()) draw_panel_hd(f);
+    else draw_panel_text(f);
 }
 
 /* ------------------------------------------------------------------ */
@@ -359,7 +480,7 @@ static void autopilot(Flight *f)
         if (f->landed) s->hdg += clampd(cl - across * 0.004, -0.02, 0.02);
         return;
     }
-    /* lateral: to a gate 5 km out (1.5 km gliding), then down the centre line */
+    /* lateral: to a gate 5 km out (1.5 km gliding), then down the center line */
     {
         double gd = s->engine ? 5000 : 1500;
         double gx = e->x - sin(e->hdg * DEG) * gd, gy = e->y - cos(e->hdg * DEG) * gd;
@@ -532,14 +653,26 @@ static int read_keys(Flight *f)
             case ' ': case '5': s->phi_t = 0; break;
             case 'A': case '+': case '=': s->thr = clampd(s->thr + 0.1, 0, 1); break;
             case 'Z': case '-': case '_': s->thr = clampd(s->thr - 0.1, 0, 1); if (s->thr < 0.05) s->thr = 0; break;
-            case 'F': if (s->flaps < FLAP_NOTCHES) s->flaps++; break;
-            case 'R': if (s->flaps > 0) s->flaps--; break;
+            case 'F': if (s->flaps < FLAP_NOTCHES) { s->flaps++; snd_sfx(SFX_FLAPS); } break;
+            case 'R': if (s->flaps > 0) { s->flaps--; snd_sfx(SFX_FLAPS); } break;
             case 'G':
-                if (!s->pl->retract) say(f, "This aeroplane's gear doesn't retract.", GRAY, 2);
+                if (!s->pl->retract) say(f, "This airplane's gear doesn't retract.", GRAY, 2);
                 else if (s->on_ground) say(f, "The gear lever is locked while you're on the ground.", YELLOW, 2);
-                else { s->gear_down = !s->gear_down; say(f, s->gear_down ? "Gear down." : "Gear up.", LGREEN, 1.5); }
+                else { s->gear_down = !s->gear_down; say(f, s->gear_down ? "Gear down." : "Gear up.", LGREEN, 1.5); snd_sfx(SFX_GEAR); }
                 break;
-            case 'B': s->brakes = !s->brakes; break;
+            case 'B':
+                s->brakes = !s->brakes;
+                if (s->brakes && s->on_ground && s->gs > 8) snd_sfx(SFX_BRAKE);
+                break;
+            case 'C': {                                    /* the next display (V is the view) */
+                char t[48];
+                f->p->colors = caps_next_color();
+                caps_set_color(f->p->colors);
+                snprintf(t, sizeof t, "Display: %s", caps_display_name());
+                say(f, t, LCYAN, 2);
+                scr_invalidate();
+                break;
+            }
             case 'V': f->view = !f->view; scr_invalidate(); break;
             case 'H': f->hud = !f->hud; f->p->hud = f->hud; break;
             case 'T':
@@ -547,6 +680,7 @@ static int read_keys(Flight *f)
                 else f->warp = f->warp >= 8 ? 1 : f->warp * 2;
                 break;
             case 'P':
+                snd_flight_off();
                 scr_box(25, 8, 30, 5, ATTR(WHITE, BLUE), NULL);
                 scr_center(10, "Paused - any key", ATTR(YELLOW, BLUE));
                 scr_flush();
@@ -554,6 +688,7 @@ static int read_keys(Flight *f)
                 scr_invalidate();
                 break;
             case 'Q': case KEY_ESC:
+                snd_flight_off();
                 if (ask("Abandon this flight? (Y/N)")) return 1;
                 break;
         }
@@ -609,8 +744,10 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
     p->flights++;
     pilot_save(p);
     if (m->air) say(f, "You have control.", LGREEN, 3);
-    else say(f, "Cleared for take-off. Full power: press A.", LGREEN, 4);
+    else say(f, "Cleared for takeoff. Full power: press A.", LGREEN, 4);
     scr_clear(ATTR(GRAY, BLACK));
+    snd_music(MUS_CRUISE);
+    snd_music_volume(45);                              /* under the engine */
     next = term_now();
 
     for (;;) {
@@ -625,11 +762,12 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
                 f->engine_failed = 1;
                 s->engine = 0;
                 say(f, "*COUGH* ... the engine has stopped!", LRED, 5);
+                snd_sfx(SFX_COUGH);
             }
             sim_step(s, &f->w, DT);
             if (s->ev_liftoff) {
                 s->ev_liftoff = 0;
-                if (!f->landed) say(f, "Airborne!", LGREEN, 2);
+                if (!f->landed) { say(f, "Airborne!", LGREEN, 2); snd_sfx(SFX_CHIME); }
                 else say(f, "Going around.", YELLOW, 2);
                 f->landed = 0;
             }
@@ -640,6 +778,7 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
                 f->stop_t = 0;
                 snprintf(t, sizeof t, "Touchdown: %d feet a minute down.", (int)floor(s->td_fpm + 0.5));
                 say(f, t, s->td_fpm < 300 ? LGREEN : s->td_fpm < 600 ? YELLOW : LRED, 4);
+                snd_sfx(s->td_fpm < 450 ? SFX_CHIRP : SFX_THUMP);
                 f->warp = 1;
             }
             if (s->crashed) break;
@@ -662,6 +801,7 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
             if (m->pattern && !f->circuit_done && f->max_agl_ft >= 900 && f->max_dist >= 2000) {
                 f->circuit_done = 1;
                 say(f, "That's a circuit: now land back at Harbor Point.", LGREEN, 4);
+                snd_sfx(SFX_CHIME);
             }
             {
                 double along, across;
@@ -678,7 +818,11 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
             }
         }
 
-        if (s->crashed) break;
+        if (s->crashed) { snd_flight_off(); snd_sfx(SFX_CRASH); break; }
+        /* the engine, the wind, tires on the runway, the stall horn */
+        {
+            snd_flight(rpm_of(s), s->V * KT_PER_MS, s->on_ground && s->surface != SURF_WATER ? s->gs * KT_PER_MS : -1, s->stall_warn && !s->on_ground);
+        }
         /* stopped after a landing? */
         if (f->landed && s->on_ground && s->gs < 0.4) {
             f->stop_t += FRAME_MS / 1000.0;
@@ -705,6 +849,8 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
         if (!fast) frame_wait(&next);
         if (fast && s->t > 1800) { r->outcome = OUT_QUIT; break; }
     }
+    snd_flight_off();
+    snd_music_volume(100);
     if (lf) {
         fprintf(lf, "END crashed=%d why=%s td_fpm=%.0f td_ap=%d landed=%d\n", f->s.crashed, f->s.crash_why, f->s.td_fpm, f->s.td_ap, f->landed);
         fclose(lf);

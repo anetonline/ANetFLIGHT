@@ -1,6 +1,6 @@
 /* ANetFLIGHT -- the Saltwind Coast: terrain, surfaces, airports, lights.
  *
- * World units are metres. x runs east, y north, z up (above sea level).
+ * World units are meters. x runs east, y north, z up (above sea level).
  * Headings are compass degrees: 0 north, 90 east. */
 #ifndef ANF_WORLD_H
 #define ANF_WORLD_H
@@ -17,7 +17,7 @@ typedef struct {
     const char *code, *name;
     double x, y;          /* the low-numbered threshold */
     double hdg;           /* heading from that threshold, degrees */
-    double len, wid;      /* metres */
+    double len, wid;      /* meters */
     double elev;          /* set by world_init */
     int lights;           /* edge, threshold and approach lights */
     double gs;            /* glide path angle, degrees (3; steeper in the hills) */
@@ -41,9 +41,14 @@ void   world_init(void);
 double ground_h(double x, double y);                  /* terrain height (m) */
 int    surface_at(double x, double y, int *ap);       /* SURF_*; ap set for SURF_RUNWAY */
 int    world_hilly(double x, double y, double range); /* is high ground within range? */
-/* a colour (DOS 0-15) for the ground at (x,y) seen from `dist` metres away;
+/* a color (DOS 0-15) for the ground at (x,y) seen from `dist` meters away;
  * night picks the night palette, t is the time in seconds (water glitter) */
 uint8_t ground_color(double x, double y, double dist, int night, double t);
+/* the same in full color (an RGB Color, term.h), before any haze: fields,
+ * hedges, roofs, sand, sunlit and shaded hillsides */
+uint32_t ground_rgb(double x, double y, double dist, int night, double t);
+/* the sun: a unit vector toward it (from the south-west, fairly low) */
+extern const double SUN_X, SUN_Y, SUN_Z;
 
 /* lights: runway edges, thresholds, approach bars, PAPI, town windows */
 enum { LT_EDGE, LT_THRESH, LT_APPROACH, LT_PAPI, LT_TOWN };

@@ -1,4 +1,4 @@
-# ANetFLIGHT 1.0.1
+# ANetFLIGHT 1.1.0
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -13,7 +13,11 @@ standard drop file), on Linux, Raspberry Pi and Windows.
 - **Two views**: from the cockpit, with the ground, hills, towns,
   coastline, clouds, fog, rain, runway lights and a PAPI; or from the
   side, with the glide path drawn in for you. Both are drawn in CP437
-  half-blocks at 12.5 frames a second.
+  half-blocks at 12.5 frames a second, in 16, 256 or 24-bit color, and in
+  **HD** on SyncTERM 2.0: a panel of real gauges, the cowling ahead of you,
+  and the aircraft in detail.
+- **Sound** on SyncTERM: the engine, wind, tires, flaps, gear, the stall
+  horn, and three original pieces of music.
 - **Five airfields** and **three aircraft**: the Pipit 150 trainer, the
   Heron STOL bush plane and the Swift RG tourer.
 - **Eight missions**, from a first hop across the bay to a dead-stick
@@ -26,18 +30,60 @@ standard drop file), on Linux, Raspberry Pi and Windows.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
 
+## What's new in 1.1.0
+
+- **Full color.** In 256 and 24-bit color the coast is drawn properly: a
+  patchwork of fields and hedgerows, forest, red and slate roofs, sand,
+  hillsides lit by the sun or in shade, a sky that deepens overhead with the
+  sun in it, soft clouds with gray bases, and haze that fades the distance
+  instead of a wall of fog. The side view and the title are in color too.
+  The 16-color look is unchanged.
+- **HD** on SyncTERM 2.0: the panel becomes a row of real gauges -
+  airspeed with your aircraft's own arcs, attitude, altimeter, climb, a
+  compass that points to your runway, the approach needles and RPM - with
+  the exact numbers beside them. A painted cowling sits ahead of you in
+  the cockpit, the side view and the briefings show the aircraft in detail,
+  and a good landing earns its wings. The art is sent once and SyncTERM
+  keeps it.
+- **Sound.** Where SyncTERM can load sound files: the engine and propeller
+  rising with the power, the wind growing with your speed, tires rolling
+  on the runway and a chirp at touchdown (a thump if it's hard), flaps and
+  gear motors, the stall horn, warning beeps, a cough when the engine
+  quits, and the crash. Elsewhere on SyncTERM, synthesized stand-ins, or
+  beeps on old versions. All made from scratch.
+- **Music** on SyncTERM 2.0: three original pieces - "Saltwind" for the
+  menus, "Over the Bay" playing quietly under the engine, and "Wheels Down"
+  for a good landing - looping without a gap.
+- **Options** (O; Settings is now part of it): colors, sound, engine,
+  music, the pitch keys and the flight-path marker, kept per pilot. The
+  title shows your display, and **C** changes it on the title and in
+  flight.
+- **Your terminal is asked what it is**, and only a terminal that says it
+  can is sent color, graphics or sound. A plain ANSI terminal gets exactly
+  what it did before.
+- **Starts in its own folder** (Mystic starts doors from the BBS's folder),
+  and the fixed-up DOOR32.SYS copy now lives in a private temporary folder.
+- A caller hanging up at the wrong moment could kill the door before it
+  saved (a broken-pipe signal from inside OpenDoors); it is now ordinary
+  lost carrier.
+- **OpenDoors updated** to the current RealDeuce/OpenDoors (6.4.0 and
+  later), which fixes the telnet Enter key itself.
+- The in-flight key lines fit the screen again, and a promotion to
+  Instrument Pilot no longer reads "a Instrument Pilot".
+- American spelling throughout the game and its documents.
+
 ## What's new in 1.0.1
 
 - **A cleaner, steadier picture.** The sky, the haze and the edge of fog
   were drawn with a checkerboard dither that crawled as you flew, and far
   water, shores and fields flickered from one frame to the next. They are
-  now solid colours, and each distant pixel takes the colour most of the
+  now solid colors, and each distant pixel takes the color most of the
   ground under it shares, so the view holds still.
-- **Clouds** are white with grey bases, and shrink away with distance
-  instead of piling up as grey streaks along the horizon.
-- Where two bright colours met in one character (a cloud edge against the
+- **Clouds** are white with gray bases, and shrink away with distance
+  instead of piling up as gray streaks along the horizon.
+- Where two bright colors met in one character (a cloud edge against the
   sky, the yellow wing marks on a cloud), one turned a darker shade that
-  wasn't in the picture. That cell now shows one of the two colours.
+  wasn't in the picture. That cell now shows one of the two colors.
 - The green flight-path marker is drawn solid, in dark green against the
   sky so it stays whole.
 - About 40% less data is sent each second, which helps on slow links.

@@ -134,7 +134,7 @@ static void touchdown(Sim *s, double gh)
     double fpm = s->vz < 0 ? -s->vz * 60.0 * FT_PER_M : 0, h = s->hdg;
     int ap = -1, surf = surface_at(s->x, s->y, &ap);
     const char *why;
-    /* the wheels follow the way the aeroplane is moving: landing in a
+    /* the wheels follow the way the airplane is moving: landing in a
      * steady crab lines it up with its track (the "kick" a pilot gives
      * with the rudder, done for you) */
     if (s->vx * s->vx + s->vy * s->vy > 4.0) {

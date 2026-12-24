@@ -2,12 +2,15 @@
  *
  * The cockpit view casts a ray through every pixel: down to the ground
  * (marched over the hills, a flat plane elsewhere), up into the sky or a
- * cloud layer.  Lights and the PAPI are projected afterwards as points. */
+ * cloud layer.  Lights and the PAPI are projected afterward as points. */
 #include "view.h"
 #include "gfx.h"
 #include "term.h"
+#include "pal.h"
+#include "hd.h"
 #include <math.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define FX 100.0
 #define CY     13.0            /* the row straight ahead (more ground than sky) */
@@ -35,11 +38,11 @@ static uint8_t sky_color(const Weather *w, double e, double eye_z, V3 d)
     return BLUE;
 }
 
-/* The colour of a ground pixel.  Far away one pixel covers a lot of
+/* The color of a ground pixel.  Far away one pixel covers a lot of
  * ground: a single sample there picks a different field, shore or runway
  * edge every frame and the picture crawls.  Beyond NEAR_ONE the pixel takes
- * the colour most of four samples across its footprint agree on (the
- * centre's wins a tie), on a plane at the height the centre ray hit. */
+ * the color most of four samples across its footprint agree on (the
+ * center's wins a tie), on a plane at the height the center ray hit. */
 #define NEAR_ONE 900.0
 static uint8_t ground_pixel(V3 eye, V3 d, double tg, double a, double b, V3 f, V3 r, V3 u, int night, double t)
 {
@@ -64,7 +67,7 @@ static uint8_t ground_pixel(V3 eye, V3 d, double tg, double a, double b, V3 f, V
         votes += cs[k] == c0;
         if (votes > bestn) { bestn = votes; best = cs[k]; }
     }
-    if (!n || bestn <= 2) return c0;                    /* no clear majority: the centre */
+    if (!n || bestn <= 2) return c0;                    /* no clear majority: the center */
     return (uint8_t)best;
 }
 
@@ -110,7 +113,7 @@ static double hit_ground(V3 eye, V3 d, int hilly, double flat_h)
     return -1;
 }
 
-static void plot(int x, int y, uint8_t c)
+static void plot(int x, int y, Color c)
 {
     if (x >= 0 && x < PX_W && y >= 0 && y < PX_H) g_px[y][x] = c;
 }
@@ -137,7 +140,7 @@ static void draw_lights(const Sim *s, const Weather *w, V3 eye, V3 f, V3 r, V3 u
     for (i = 0; i < g_nlights; i++) {
         const Light *l = &g_lights[i];
         double dx = l->x - eye.x, dy = l->y - eye.y, dist = sqrt(dx * dx + dy * dy);
-        uint8_t c = l->color;
+        Color c = l->color;
         if (dist > vmax || dist > 15000) continue;
         if (l->kind == LT_TOWN && !w->night) continue;
         if ((l->kind == LT_EDGE || l->kind == LT_APPROACH || l->kind == LT_THRESH) && !lit) continue;
@@ -188,35 +191,185 @@ static void draw_rain(double t)
 static void cockpit_frame(const Sim *s, int hud, V3 eye, V3 f, V3 r, V3 u)
 {
     int j, x, px, py;
+    if (gfx_hd()) {
+        int plane = (int)(s->pl - g_planes);
+        gfx_hd_add(HD_COWL(plane < 3 ? plane : 0), (PX_W * 8 - 360) / 2, PX_H * 8 - 48, 1, 0);
+        gfx_hd_add(HD_REF, 40 * 8 - 28, (int)CY * 8 + 4 - 4, 1, 0);
+        if (hud && (s->vx * s->vx + s->vy * s->vy) > 25 &&
+            project(eye, f, r, u, eye.x + s->vx * 50, eye.y + s->vy * 50, eye.z + s->vz * 50, &px, &py) &&
+            px > 2 && px < PX_W - 3 && py > 1 && py < PX_H - 6)
+            gfx_hd_add(HD_FPM, px * 8 + 4 - 16, py * 8 + 4 - 12, 1, 0);
+        return;
+    }
     /* the cowling over the engine */
     for (j = PX_H - 4; j < PX_H; j++) {
         int half = 7 + (j - (PX_H - 4)) * 5;
-        for (x = 40 - half; x < 40 + half; x++)
-            plot(x, j, (x == 40 - half || x == 40 + half - 1 || j == PX_H - 4) ? DGRAY : s->pl->c_main == WHITE ? GRAY : s->pl->c_main);
+        for (x = 40 - half; x < 40 + half; x++) {
+            if (term_256()) {                     /* painted metal, lit from above, a shine along the top */
+                Color base = pal_rgb(s->pl->c_main == WHITE ? TC(226, 228, 234) : s->pl->c_main);
+                double across = (x - 39.5) / half, k = 0.55 + 0.35 * (1 - across * across) - 0.07 * (j - (PX_H - 4));
+                Color c = pal_light(base, (int)((k - 0.8) * 300));
+                if (x == 40 - half || x == 40 + half - 1 || j == PX_H - 4) c = pal_light(base, -170);
+                plot(x, j, c);
+            } else
+                plot(x, j, (x == 40 - half || x == 40 + half - 1 || j == PX_H - 4) ? DGRAY : s->pl->c_main == WHITE ? GRAY : s->pl->c_main);
+        }
     }
     /* the fixed reference: a little "-v-" straight ahead */
     plot(34, (int)CY, YELLOW); plot(35, (int)CY, YELLOW); plot(36, (int)CY, YELLOW);
     plot(43, (int)CY, YELLOW); plot(44, (int)CY, YELLOW); plot(45, (int)CY, YELLOW);
     if (hud && (s->vx * s->vx + s->vy * s->vy) > 25) {
-        /* the flight-path marker: where the aeroplane is actually going */
+        /* the flight-path marker: where the airplane is actually going */
         if (project(eye, f, r, u, eye.x + s->vx * 50, eye.y + s->vy * 50, eye.z + s->vz * 50, &px, &py)) {
             /* a ring with wings and a fin: -o- */
             static const signed char M[][2] = { {-1,0},{1,0},{0,-1},{0,1},{-2,0},{2,0},{-3,0},{3,0},{0,-2} };
-            uint8_t under[9];
+            Color under[9];
             int k;
             for (k = 0; k < 9; k++) {
                 int x = px + M[k][0], y = py + M[k][1];
                 under[k] = (x >= 0 && x < PX_W && y >= 0 && y < PX_H) ? g_px[y][x] : BLACK;
             }
             /* bright green over dark ground, dark green over bright sky or
-             * cloud (a character cell can't hold two bright colours), one
+             * cloud (a character cell can't hold two bright colors), one
              * shade for the whole marker */
             {
                 int bright = 0;
-                for (k = 0; k < 9; k++) bright += under[k] >= 8;
-                for (k = 0; k < 9; k++) plot(px + M[k][0], py + M[k][1], bright > 4 ? GREEN : LGREEN);
+                for (k = 0; k < 9; k++) {
+                    int rgb[3];
+                    term_rgb_of(under[k], rgb);
+                    bright += term_256() ? (rgb[0] * 3 + rgb[1] * 6 + rgb[2]) / 10 > 140 : under[k] >= 8 && under[k] < 16;
+                }
+                for (k = 0; k < 9; k++)
+                    plot(px + M[k][0], py + M[k][1], term_256() ? (bright > 4 ? TC(20, 120, 40) : TC(110, 255, 130)) : bright > 4 ? GREEN : LGREEN);
             }
         }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  full color (256 and 24-bit)                                        */
+/* ------------------------------------------------------------------ */
+static double smooth(double a, double b, double v) { v = (v - a) / (b - a); v = v < 0 ? 0 : v > 1 ? 1 : v; return v * v * (3 - 2 * v); }
+static Color mixc(Color a, Color b, double t) { return pal_mix(a, b, (int)(t * 256 + 0.5)); }
+
+/* what distance fades into */
+static Color haze_rgb(const Weather *w)
+{
+    if (w->night) return TC(14, 18, 38);
+    if (w->rain) return TC(112, 116, 126);
+    if (w->clouds == 2) return TC(150, 154, 164);
+    return TC(182, 208, 232);
+}
+
+static Color sky_rgb(const Weather *w, double eye_z, V3 d)
+{
+    double e = d.z;
+    if (w->night) {
+        Color c = mixc(TC(22, 30, 62), TC(3, 5, 16), smooth(0.0, 0.45, e));
+        if ((hash2((int)floor(d.x * 300), (int)floor(d.y * 300 + d.z * 211)) & 255) == 0 && e > 0.04)
+            return mixc(c, TC(230, 232, 255), 0.4 + 0.6 * smooth(0.04, 0.4, e));
+        return c;
+    }
+    if (w->clouds == 2 && w->ceiling > 0 && eye_z < w->ceiling)
+        return w->rain ? mixc(TC(112, 116, 126), TC(84, 88, 98), smooth(0, 0.5, e)) : mixc(TC(156, 160, 170), TC(122, 128, 140), smooth(0, 0.5, e));
+    {
+        Color c = mixc(TC(182, 208, 232), TC(42, 96, 196), pow(smooth(-0.02, 0.6, e), 0.7));
+        double sun = d.x * SUN_X + d.y * SUN_Y + d.z * SUN_Z;
+        if (sun > 0.92) c = mixc(c, TC(255, 244, 214), 0.7 * pow((sun - 0.92) / 0.08, 3));
+        if (sun > 0.9992) c = TC(255, 252, 238);
+        return c;
+    }
+}
+
+/* the ground under a pixel, averaged over its footprint far away */
+static Color ground_rich(V3 eye, V3 d, double tg, double a, double b, V3 f, V3 r, V3 u, int night, double t)
+{
+    static const double OFF[4][2] = { { -0.25, -0.25 }, { 0.25, -0.25 }, { -0.25, 0.25 }, { 0.25, 0.25 } };
+    double hz = eye.z + d.z * tg;
+    Color c0 = ground_rgb(eye.x + d.x * tg, eye.y + d.y * tg, tg, night, t);
+    int k, n = 1, acc[3];
+    if (tg < 350.0) return c0;
+    acc[0] = TC_R(c0) * 2; acc[1] = TC_G(c0) * 2; acc[2] = TC_B(c0) * 2;     /* the center counts twice */
+    n = 2;
+    for (k = 0; k < 4; k++) {
+        double sa = a + OFF[k][0] / FX, sb = b + OFF[k][1] / FX, len, ts;
+        V3 e = v3(f.x + r.x * sa + u.x * sb, f.y + r.y * sa + u.y * sb, f.z + r.z * sa + u.z * sb);
+        Color c;
+        len = sqrt(dot(e, e));
+        e.x /= len; e.y /= len; e.z /= len;
+        if (e.z > -1e-5) continue;
+        ts = (hz - eye.z) / e.z;
+        if (ts <= 0 || ts > FAR) continue;
+        c = ground_rgb(eye.x + e.x * ts, eye.y + e.y * ts, ts, night, t);
+        acc[0] += TC_R(c); acc[1] += TC_G(c); acc[2] += TC_B(c);
+        n++;
+    }
+    return TC(acc[0] / n, acc[1] / n, acc[2] / n);
+}
+
+static Color fade(Color c, const Weather *w, double dist)
+{
+    double v = w->vis > 100 ? w->vis : 100, h = 1.0 - exp(-dist / (v * 0.55));
+    if (dist > v) h = 1.0;
+    return mixc(c, haze_rgb(w), h);
+}
+
+static void cockpit_rich_pixels(const Weather *w, V3 eye, V3 f, V3 r, V3 u, int hilly, double flat_h, int in_cloud, double t)
+{
+    int i, j;
+    double row_t[PX_W];
+    for (j = 0; j < PX_H; j++) {
+        for (i = 0; i < PX_W; i++) {
+            double a = (i - 39.5) / FX, b = (CY - j) / FX, len, tg;
+            V3 d = v3(f.x + r.x * a + u.x * b, f.y + r.y * a + u.y * b, f.z + r.z * a + u.z * b);
+            Color back;
+            if (in_cloud) { g_px[j][i] = w->night ? TC(20, 22, 30) : TC(206, 208, 214); continue; }
+            len = sqrt(dot(d, d));
+            d.x /= len; d.y /= len; d.z /= len;
+            if (hilly && (i & 1)) tg = row_t[i - 1] < 0 ? -1 : row_t[i - 1];
+            else tg = hit_ground(eye, d, hilly, flat_h);
+            row_t[i] = tg;
+            if (tg < 0) back = sky_rgb(w, eye.z, d);
+            else back = fade(ground_rich(eye, d, tg, a, b, f, r, u, w->night, t), w, tg);
+            /* the cloud layer, from above or below */
+            if (w->clouds && w->ceiling > 0) {
+                double tc = (w->ceiling - eye.z) / (fabs(d.z) > 1e-4 ? d.z : 1e-4);
+                if (tc > 0 && tc < (w->clouds == 2 ? FAR : CLOUD_FAR * 1.4) && (tg < 0 || tc < tg)) {
+                    double cx = eye.x + d.x * tc, cy = eye.y + d.y * tc;
+                    if (w->clouds == 2) {
+                        if (eye.z > w->ceiling) {                 /* the top of the overcast */
+                            double n = vnoise(cx / 900.0, cy / 900.0);
+                            back = fade(w->night ? TC(30, 32, 44) : mixc(TC(214, 218, 228), TC(250, 250, 252), n), w, tc);
+                        }
+                    } else {
+                        double cn = vnoise(cx / 1100.0, cy / 1100.0), fine = vnoise(cx / 260.0 + 5, cy / 260.0);
+                        double far = smooth(6000.0, CLOUD_FAR * 1.4, tc);
+                        double edge = 0.62 + 0.16 * far, al = smooth(edge - 0.02, edge + 0.10, cn + 0.06 * (fine - 0.5));
+                        if (al > 0) {
+                            Color cc;
+                            if (w->night) cc = TC(40, 42, 54);
+                            else if (eye.z > w->ceiling) cc = mixc(TC(246, 246, 250), TC(206, 210, 222), smooth(0.4, 0.7, fine) * 0.5);
+                            else cc = mixc(TC(232, 234, 240), TC(150, 156, 170), smooth(edge, edge + 0.22, cn));   /* gray bases */
+                            back = mixc(back, fade(cc, w, tc), al * (1.0 - 0.6 * far));
+                        }
+                    }
+                }
+            }
+            g_px[j][i] = back;
+        }
+    }
+}
+
+static void draw_rain_rich(double t)
+{
+    int i;
+    uint32_t s = (uint32_t)(t * 12.5) * 2654435761u;
+    for (i = 0; i < 34; i++) {
+        int x, y;
+        s = s * 1664525u + 1013904223u; x = (int)((s >> 8) % PX_W);
+        s = s * 1664525u + 1013904223u; y = (int)((s >> 8) % (PX_H - 2));
+        g_px[y][x] = mixc(g_px[y][x], TC(200, 210, 225), 0.55);
+        g_px[y + 1][x] = mixc(g_px[y + 1][x], TC(170, 180, 196), 0.35);
     }
 }
 
@@ -234,11 +387,18 @@ void view_cockpit(const Sim *s, const Weather *w, int hud, double t)
     if (flat_h > 20) flat_h = 4;
     in_cloud = w->clouds == 2 && w->ceiling > 0 && eye.z > w->ceiling && eye.z < w->ceiling + 300;
 
+    if (term_256()) {
+        cockpit_rich_pixels(w, eye, f, r, u, hilly, flat_h, in_cloud, t);
+        draw_lights(s, w, eye, f, r, u);
+        if (w->rain) draw_rain_rich(t);
+        cockpit_frame(s, hud, eye, f, r, u);
+        return;
+    }
     for (j = 0; j < PX_H; j++) {
         for (i = 0; i < PX_W; i++) {
             double a = (i - 39.5) / FX, b = (CY - j) / FX, len, tg, dist;
             V3 d = v3(f.x + r.x * a + u.x * b, f.y + r.y * a + u.y * b, f.z + r.z * a + u.z * b);
-            uint8_t c;
+            Color c;
             if (in_cloud) { g_px[j][i] = GRAY; continue; }
             len = sqrt(dot(d, d));
             d.x /= len; d.y /= len; d.z /= len;
@@ -259,7 +419,7 @@ void view_cockpit(const Sim *s, const Weather *w, int hud, double t)
                      * none is cut off by the limit */
                     double edge = 0.64 + 0.14 * fmin(1.0, fmax(0.0, (tc - 6000.0) / (CLOUD_FAR - 6000.0)));
                     if (w->clouds == 2 || cn > edge) {
-                        /* sunlit white, with a grey base seen from underneath */
+                        /* sunlit white, with a gray base seen from underneath */
                         c = w->night ? (cn > 0.70 ? DGRAY : BLACK) : (eye.z > w->ceiling || cn < edge + 0.06) ? WHITE : GRAY;
                         if (w->clouds == 2 && eye.z < w->ceiling) c = sky_color(w, d.z, eye.z, d);
                         if (tc > w->vis) c = fog_color(w);
@@ -285,6 +445,14 @@ void view_cockpit(const Sim *s, const Weather *w, int hud, double t)
 /* ------------------------------------------------------------------ */
 static double g_scale = 4.0;
 
+/* In 256 / 24-bit color the sprite's DOS colors become a softer version of
+ * the same 16, which sit better in a shaded picture. */
+static const Color SOFT[16] = {
+    TC(8,8,12),     TC(36,64,176),  TC(40,140,62),  TC(32,150,162), TC(184,42,40),  TC(160,52,160), TC(152,92,42),  TC(176,178,186),
+    TC(82,84,92),   TC(96,146,255), TC(104,214,104),TC(104,228,240),TC(255,96,84),  TC(240,104,230),TC(255,224,84), TC(246,246,250),
+};
+static void plots(int x, int y, Color c) { plot(x, y, term_256() && c < 16 ? SOFT[c] : c); }
+
 static void plane_sprite(const Sim *s, int X, int Y, int facing, int frame)
 {
     double dx = cos(s->theta) * facing, dy = -sin(s->theta);
@@ -292,24 +460,102 @@ static void plane_sprite(const Sim *s, int X, int Y, int facing, int frame)
     uint8_t body = s->pl->c_main, trim = s->pl->c_trim;
     for (k = -5; k <= 5; k++) {
         int x = (int)floor(X + k * dx + 0.5), y = (int)floor(Y + k * dy + 0.5);
-        plot(x, y, body);
-        if (k > -3 && k < 5) plot(x, y + 1, k == 3 ? LCYAN : body);     /* cabin window near the front */
+        plots(x, y, body);
+        if (k > -3 && k < 5) plots(x, y + 1, k == 3 ? LCYAN : body);     /* cabin window near the front */
     }
     {
         int tx = (int)floor(X - 5 * dx + 0.5), ty = (int)floor(Y - 5 * dy + 0.5);
-        plot(tx, ty - 1, trim); plot(tx, ty - 2, trim);
-        plot(tx - facing, ty - 2, trim);
+        plots(tx, ty - 1, trim); plots(tx, ty - 2, trim);
+        plots(tx - facing, ty - 2, trim);
     }
-    for (k = -1; k <= 2; k++) plot((int)floor(X + k * dx + 0.5), (int)floor(Y + k * dy + 0.5) - 1, trim);   /* the wing */
-    if (s->flaps) plot((int)floor(X - 2 * dx + 0.5), (int)floor(Y - 2 * dy + 0.5) + (s->flaps > 1 ? 1 : 0), trim);
+    for (k = -1; k <= 2; k++) plots((int)floor(X + k * dx + 0.5), (int)floor(Y + k * dy + 0.5) - 1, trim);   /* the wing */
+    if (s->flaps) plots((int)floor(X - 2 * dx + 0.5), (int)floor(Y - 2 * dy + 0.5) + (s->flaps > 1 ? 1 : 0), trim);
     if (s->gear_down) {
-        plot((int)floor(X + 2 * dx + 0.5), (int)floor(Y + 2 * dy + 0.5) + 2, BLACK);
-        plot((int)floor(X - 1 * dx + 0.5), (int)floor(Y - 1 * dy + 0.5) + 2, BLACK);
+        plots((int)floor(X + 2 * dx + 0.5), (int)floor(Y + 2 * dy + 0.5) + 2, BLACK);
+        plots((int)floor(X - 1 * dx + 0.5), (int)floor(Y - 1 * dy + 0.5) + 2, BLACK);
     }
     if (s->engine && !s->crashed) {
         int nx = (int)floor(X + 6 * dx + 0.5), ny = (int)floor(Y + 6 * dy + 0.5);
-        plot(nx, ny - 1 + (frame & 1), GRAY);
-        plot(nx, ny + 1 - (frame & 1), DGRAY);
+        plots(nx, ny - 1 + (frame & 1), GRAY);
+        plots(nx, ny + 1 - (frame & 1), DGRAY);
+    }
+}
+
+/* the side view in full color: the same picture, shaded */
+static void view_side_rich(const Sim *s, const Weather *w, const RunwayEnd *target, double t, double ax, double ay, int facing, int X, int Y, double sp, int gp, double gp_s0)
+{
+    int i, j;
+    Color hz = haze_rgb(w);
+    for (i = 0; i < PX_W; i++) {
+        double si = sp + (i - X) * g_scale;
+        double wx = s->x + ax * (si - sp), wy = s->y + ay * (si - sp);
+        double gh = ground_h(wx, wy);
+        int ap = 0, surf = surface_at(wx, wy, &ap);
+        int yg = (int)floor(Y + (s->z - gh) / g_scale + 0.5) + 2;
+        double dist = fabs(si - sp), fog = dist > w->vis ? 1.0 : smooth(w->vis * 0.35, w->vis, dist);
+        Color top = ground_rgb(wx, wy, 9500.0, w->night, t);     /* far: no runway markings, no widening */
+        for (j = 0; j < PX_H && j < yg; j++) {
+            double z = s->z + (Y - j) * g_scale, e = (double)(PX_H - j) / PX_H;
+            Color c;
+            if (w->night) c = mixc(TC(24, 32, 64), TC(3, 5, 16), smooth(0.2, 1.0, e));
+            else if (w->clouds == 2 && z < w->ceiling) c = w->rain ? TC(104, 108, 118) : mixc(TC(156, 160, 170), TC(126, 132, 144), e);
+            else c = mixc(TC(182, 208, 232), TC(52, 106, 204), smooth(0.1, 1.0, e));
+            if (w->clouds && w->ceiling > 0 && z > w->ceiling && z < w->ceiling + 250) {
+                double n = w->clouds == 2 ? 1.0 : vnoise(si / 700.0, 3.7);
+                double al = w->clouds == 2 ? 1.0 : smooth(0.54, 0.66, n);
+                if (al > 0) {
+                    double up = (z - w->ceiling) / 250.0;
+                    Color cc = w->night ? TC(40, 42, 54) : mixc(TC(150, 156, 170), TC(246, 246, 250), smooth(0.1, 0.7, up));
+                    c = mixc(c, cc, al);
+                }
+            }
+            if (w->night && (hash2(i + (int)(sp / 400), j) & 127) == 0 && j < yg - 6) c = TC(200, 204, 230);
+            g_px[j][i] = c;
+        }
+        if (yg < 0) yg = 0;
+        for (j = yg; j < PX_H; j++) {
+            Color c;
+            if (j == yg) c = top;
+            else if (surf == SURF_WATER) c = mixc(top, TC(8, 26, 60), smooth(0, 8, j - yg));
+            else c = mixc(pal_light(top, -60), w->night ? TC(6, 5, 4) : TC(70, 52, 36), smooth(0, 4, j - yg));   /* soil under the grass */
+            g_px[j][i] = c;
+        }
+        if (surf == SURF_RUNWAY && fmod(fabs(si), 60.0) < g_scale && yg - 1 >= 0) {
+            if (w->night || w->vis < 4000) g_px[yg - 1][i] = TC(255, 226, 120);
+            else if (g_scale < 8 && yg < PX_H) g_px[yg][i] = TC(236, 236, 232);
+        }
+        if (surf == SURF_FOREST && (hash2((int)floor(si / 18.0), 7) & 3) != 0) {
+            int hpx = (int)(14.0 / g_scale + 0.5), k;
+            if (hpx < 1) hpx = 1;
+            for (k = 1; k <= hpx && yg - k >= 0; k++)
+                plot(i, yg - k, w->night ? TC(6, 12, 8) : (hash2((int)floor(si / 18.0), k) & 1) ? TC(46, 100, 46) : TC(34, 78, 36));
+        } else if (surf == SURF_TOWN) {
+            uint32_t hb = hash2((int)floor(si / 45.0), 11);
+            int hpx = (int)((8 + (hb % 24)) / g_scale + 0.5), k;
+            if (fmod(fabs(si), 45.0) > 8) {
+                for (k = 1; k <= hpx && yg - k >= 0; k++) {
+                    Color c = (hb >> 8) % 3 == 0 ? TC(176, 150, 120) : (hb >> 8) % 3 == 1 ? TC(150, 152, 160) : TC(186, 96, 72);
+                    if (k == hpx) c = pal_light(c, -70);                     /* the roof */
+                    if (w->night) c = ((hash2(i, k + (int)(si / 45)) & 3) == 0) ? TC(255, 214, 120) : TC(10, 10, 16);
+                    plot(i, yg - k, c);
+                }
+            }
+        }
+        if (fog > 0) for (j = 0; j < PX_H; j++) g_px[j][i] = mixc(g_px[j][i], hz, fog);
+        if (gp && i % 3 == 0) {
+            double along = (gp_s0 - si) * facing;
+            if (along > 0 && along < 9000) {
+                double gz = (target ? g_ap[target->ap].elev : 0) + along * tan(g_ap[target->ap].gs * DEG) + 15;
+                int gy = (int)floor(Y + (s->z - gz) / g_scale + 0.5);
+                if (gy >= 0 && gy < PX_H && gy < yg) plot(i, gy, w->night ? TC(255, 120, 255) : TC(255, 224, 60));
+            }
+        }
+    }
+    if (s->agl < 80 && !w->night) {                  /* a soft shadow on the ground */
+        int k, sy = Y + (int)floor(s->agl / g_scale + 0.5) + 2;
+        double k2 = 1.0 - smooth(0, 80, s->agl);
+        for (k = -5; k <= 5; k++)
+            if (sy < PX_H && sy >= 0 && X + k >= 0 && X + k < PX_W) g_px[sy][X + k] = mixc(g_px[sy][X + k], TC(0, 0, 0), 0.45 * k2 * (1.0 - abs(k) / 6.0));
     }
 }
 
@@ -335,6 +581,16 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
         gp = (gp_s0 - sp) > -200 && (gp_s0 - sp) < 9000;
     }
 
+    if (term_256()) {
+        view_side_rich(s, w, target, t, ax, ay, facing, X, Y, sp, gp, gp_s0);
+        if (gfx_hd()) {
+            int plane = (int)(s->pl - g_planes), i = (int)floor((fmax(-20, fmin(20, s->theta / DEG)) + 20) / 5.0 + 0.5);
+            int id = plane == PL_SWIFT && !s->gear_down ? HD_SIDEUP_0 + i : HD_SIDE(plane < 3 ? plane : 0, i);
+            gfx_hd_add(id, X * 8 + 4 - HD_SIDE_W / 2, (Y - 1) * 8 + 4 - HD_SIDE_H / 2, 1, facing < 0);
+        } else plane_sprite(s, X, Y - 1, facing, frame);
+        if (w->rain) draw_rain_rich(t);
+        return;
+    }
     for (i = 0; i < PX_W; i++) {
         double si = sp + (i - X) * g_scale;
         double wx = s->x + ax * (si - sp), wy = s->y + ay * (si - sp);
@@ -345,7 +601,7 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
         uint8_t top, under;
         for (j = 0; j < PX_H && j < yg; j++) {
             double z = s->z + (Y - j) * g_scale;
-            uint8_t c;
+            Color c;
             double e = (double)(PX_H - j) / PX_H;
             if (w->night) c = j > yg - 3 ? BLUE : BLACK;
             else if (w->clouds == 2 && z < w->ceiling) c = w->rain ? DGRAY : GRAY;
@@ -380,7 +636,7 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
             int hpx = (int)((8 + (hb % 24)) / g_scale + 0.5), k;
             if (fmod(fabs(si), 45.0) > 8) {
                 for (k = 1; k <= hpx && yg - k >= 0; k++) {
-                    uint8_t c = (hb >> 8) % 3 == 0 ? BROWN : (hb >> 8) % 3 == 1 ? GRAY : RED;
+                    Color c = (hb >> 8) % 3 == 0 ? BROWN : (hb >> 8) % 3 == 1 ? GRAY : RED;
                     if (w->night) c = ((hash2(i, k + (int)(si / 45)) & 3) == 0) ? YELLOW : BLACK;
                     plot(i, yg - k, c);
                 }
@@ -393,12 +649,12 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
             if (along > 0 && along < 9000) {
                 double gz = (target ? g_ap[target->ap].elev : 0) + along * tan(g_ap[target->ap].gs * DEG) + 15;
                 int gy = (int)floor(Y + (s->z - gz) / g_scale + 0.5);
-                gy &= ~1;                                   /* a whole cell, so the colour survives */
+                gy &= ~1;                                   /* a whole cell, so the color survives */
                 if (gy >= 0 && gy + 1 < PX_H && gy + 1 < yg) { plot(i, gy, w->night ? LMAGENTA : YELLOW); plot(i, gy + 1, w->night ? LMAGENTA : YELLOW); }
             }
         }
     }
-    /* shadow, then the aeroplane */
+    /* shadow, then the airplane */
     if (s->agl < 60 && !w->night) {
         int k, sy = Y + (int)floor(s->agl / g_scale + 0.5) + 2;
         for (k = -4; k <= 4; k++) if (sy < PX_H && sy >= 0 && g_px[sy][X + k] != BLUE) plot(X + k, sy, DGRAY);

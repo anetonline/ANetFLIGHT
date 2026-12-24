@@ -69,7 +69,7 @@ anetflight: {
 Anything that writes DOOR32.SYS (or another drop file OpenDoors reads:
 DOOR.SYS, DORINFO1.DEF, CHAIN.TXT, SFDOORS.DAT, ...) will work. Point `-D`
 at the drop file. Some systems write DOOR32.SYS with comm type 2 and handle
--1 to mean "use standard input/output"; ANetFLIGHT recognises that and uses
+-1 to mean "use standard input/output"; ANetFLIGHT recognizes that and uses
 stdio instead of a socket.
 
 ## 3. Try it locally
@@ -140,8 +140,15 @@ calendar, so every BBS on the hub flies the same one on the same day.
 - Callers need an ANSI terminal of at least 80x24 with the CP437 character
   set (SyncTERM, NetRunner, Mystic/ENiGMA web clients, PuTTY with
   CP437...). Callers without ANSI are told so and can still choose to try.
-- ANetFLIGHT sends only the screen cells that change: usually 10-25 KB/s
-  while flying at 12.5 frames a second, and far less in the menus.
+- ANetFLIGHT sends only the screen cells that change. In 16 colors that is
+  usually 10-25 KB/s while flying at 12.5 frames a second; 256 colors about
+  30 KB/s, 24-bit and HD 60-80 KB/s. Far less in the menus.
+- SyncTERM callers get more: 256 and 24-bit color, HD graphics (SyncTERM
+  2.0), sound and music. The door asks the terminal what it can do and sends
+  these only to a terminal that says yes; every other terminal gets plain
+  ANSI and nothing else. The HD art (about 400 KB), the sounds (about
+  360 KB) and the music go into SyncTERM's cache for your BBS on the first
+  visit, so they are sent once, not every call.
 - The caller's time limit is enforced by OpenDoors. ANetFLIGHT keeps its
   own idle timers instead of OpenDoors' (a long glide with hands off the
   keys isn't idleness): 5 minutes in the menus, and a flight ends after 10

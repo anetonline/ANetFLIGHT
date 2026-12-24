@@ -13,6 +13,8 @@ typedef struct {
     long daily_day, daily_best;        /* yyyymmdd, best Daily Challenge score that day */
     int  invert;                       /* 1: Up arrow raises the nose */
     int  hud;                          /* flight-path marker on */
+    int  colors;                       /* COLOR_* (caps.h): 0 Auto */
+    int  sound, engine, music;         /* on / off (SyncTERM) */
 } Pilot;
 
 void pilot_load(const char *name, Pilot *p);

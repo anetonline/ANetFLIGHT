@@ -3,12 +3,12 @@
 ## The controls
 
 You fly by **attitude**, like a real pilot: the arrow keys set where the
-nose points and how far the wings are banked, and the aeroplane holds that
+nose points and how far the wings are banked, and the airplane holds that
 until you change it.
 
 | Key | In the air | On the ground |
 |---|---|---|
-| Down / Up | nose up / nose down, a degree per press | raise the nose for take-off |
+| Down / Up | nose up / nose down, a degree per press | raise the nose for takeoff |
 | Left / Right | bank (5 degrees per press) | steer |
 | Space | roll the wings level | |
 | A or + / Z or - | more power / less power | |
@@ -17,14 +17,15 @@ until you change it.
 | B | | brakes on / off |
 | V | cockpit or side view | |
 | H | flight-path marker on / off | |
+| C | change the display: 16, 256, 24-bit or HD | the same |
 | T | speed up time (x2, x4, x8) in the cruise | |
 | P | pause | |
 | Q | abandon the flight (asks first) | |
 
 Up arrow lowers the nose, like pushing a stick. If you'd rather have it the
-other way round, swap it under **Settings** on the title screen.
+other way round, swap it under **Options** on the title screen.
 
-## How an aeroplane flies
+## How an airplane flies
 
 - **Pitch sets your speed.** Nose down and you speed up; nose up and you
   slow down.
@@ -36,7 +37,7 @@ other way round, swap it under **Settings** on the title screen.
   you need the nose up to hold your height. Level the wings (Space) to
   stop turning.
 - **Flaps** let you fly slower and descend more steeply: use them for
-  landing (and a notch for a short take-off). Don't use them above the
+  landing (and a notch for a short takeoff). Don't use them above the
   "flaps below" speed in the briefing.
 - **Wind** blows you off your line. In a crosswind, point the nose a
   little into the wind to keep your track straight (crabbing). The wheels
@@ -46,7 +47,7 @@ other way round, swap it under **Settings** on the title screen.
 
 Full power (A, several presses), keep straight with Left/Right. At the
 "rotate" speed in the briefing, raise the nose a few degrees (Down arrow)
-and the aeroplane flies itself off the runway. Climb at a gentle angle and
+and the airplane flies itself off the runway. Climb at a gentle angle and
 keep the speed up.
 
 ## The panel
@@ -60,18 +61,64 @@ keep the speed up.
 | POWER, FLAPS, GEAR, BRAKES, FUEL | what they say |
 | WIND | where it blows from, its speed, and any gusts (G) |
 | » | the runway you're heading for, and how far it is |
-| ALIGN | left or right of the runway's centre line |
+| ALIGN | left or right of the runway's center line |
 | GLIDE | above (HI) or below (LO) the glide path |
 
 Far from the runway, the line instead shows its bearing and which way to
 turn.
 
+### The HD panel
+
+On SyncTERM 2.0 in HD the panel is a row of real gauges, with the exact
+numbers in a read-out beside them:
+
+| Gauge | |
+|---|---|
+| Airspeed | knots, with this aircraft's arcs: white where the flaps may be down, green for normal flying, yellow for smooth air only, the red line never to pass |
+| Attitude | the horizon and your bank and pitch against the little orange aircraft |
+| Altimeter | the long needle hundreds of feet, the short one thousands |
+| Climb | hundreds of feet a minute, up or down |
+| Compass | the way the nose points; the yellow mark on the rim is the way to the runway |
+| Approach | two needles for the runway ahead: fly toward them. The upright one is the center line, the level one the glide path; both centered is right on it |
+| RPM | the engine |
+
+## Options, display and sound
+
+Press **O** on the title screen. The top line names your terminal and what
+it can do.
+
+- **Colors**: Auto, 16, 256, 24-bit or HD. With 256 or 24-bit colors the
+  coast is drawn in full color: a patchwork of fields with hedgerows, forest,
+  towns with red and slate roofs, sunlit and shaded hillsides, a sky that
+  deepens overhead with the sun in it, soft-edged clouds, and haze that
+  fades the distance instead of a hard wall. **HD** (SyncTERM 2.0 in a
+  graphical mode with an 8x16 font) adds the cowling ahead of you, the
+  gauges, the aircraft in detail in the side view and the briefing, and a
+  few more touches. The first time, the art is sent once (about 400 KB) and
+  SyncTERM keeps it. *Auto* uses the most your terminal says it can show.
+- **Sound**, **Engine**, **Music** (SyncTERM): the engine and propeller,
+  rising with the power; the wind, louder the faster you go; tires
+  rolling on the runway and the chirp at touchdown; flaps and gear motors;
+  the stall horn; warnings; and three pieces of music (the menus, a quiet
+  cruise under the engine, a tune for a good landing). SyncTERMs that can
+  load sound files get the full set (sent once, about 360 KB); others get
+  synthesized stand-ins, or simple beeps on old versions. Any of it can be
+  switched off; the choices are kept.
+
+Press **C** on the title screen or in flight to change the display.
+
+## Slow connection?
+
+16 colors sends the least: about 10 KB/s while flying. 256 colors is about
+three times that, 24-bit and HD seven or eight times (60-80 KB/s), because
+every shade of the sky and the haze is its own color.
+
 ## Landing
 
-1. Line up with the runway a few kilometres out, so ALIGN is centred.
+1. Line up with the runway a few kilometers out, so ALIGN is centered.
 2. Flaps down, and slow to the **approach speed** in the briefing.
 3. Come down the **glide path**: 3 degrees at most airfields, 6 at Cedar
-   Ridge. Keep GLIDE centred with **power**, and the speed steady with
+   Ridge. Keep GLIDE centered with **power**, and the speed steady with
    **pitch**. The **PAPI** lights left of the runway show two white and
    two red when you're on it; all white is too high, all red too low. In
    the side view (V) the glide path is drawn as a yellow line.
@@ -89,8 +136,8 @@ Every landing is graded out of 1000:
 | | Points | for |
 |---|---|---|
 | Smoothness | 300 | a gentle touchdown: 100 feet a minute or less for full marks |
-| Touchdown zone | 200 | touching down 60-350 metres past the threshold |
-| Centre line | 150 | close to the middle of the runway |
+| Touchdown zone | 200 | touching down 60-350 meters past the threshold |
+| Center line | 150 | close to the middle of the runway |
 | Lined up | 100 | wheels pointing down the runway |
 | Stopped | 100 | coming to a stop on the runway |
 | Approach and speed | 150 | a steady approach on the glide path, at the right speed |
@@ -131,7 +178,7 @@ one again can only help. It earns ranks:
 | Heron STOL | 45 kt | 55 kt | 90 kt | 150 kt | a bush plane with huge flaps, for short strips |
 | Swift RG | 70 kt | 80 kt | 110 kt | 200 kt | fast and slippery, with retractable gear |
 
-Each mission gives you the right aeroplane. For Free Flight the Heron
+Each mission gives you the right airplane. For Free Flight the Heron
 unlocks after mission 4 and the Swift after mission 6.
 
 ## The missions
@@ -160,5 +207,5 @@ counts.
 
 ## Free Flight
 
-Pick any runway end, a weather preset and an unlocked aeroplane, and fly
+Pick any runway end, a weather preset and an unlocked airplane, and fly
 wherever you like. Landings are graded, but nothing goes on the boards.

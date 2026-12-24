@@ -1,6 +1,6 @@
 /* ANetFLIGHT -- the Saltwind Coast.  See world.h.
  *
- * The map, west to east: Port Alder's long runway and harbour town; the
+ * The map, west to east: Port Alder's long runway and harbor town; the
  * town of Harbor Point and its field; Gull Bay with Gull Island's strip in
  * the middle of it; the marshes around Saltmarsh.  Inland (north) the land
  * climbs into the Cedar Hills, and Cedar Ridge's short strip sits on a
@@ -73,7 +73,7 @@ void runway_local(const RunwayEnd *e, double x, double y, double *along, double 
     *across = dx * cos(h) - dy * sin(h);
 }
 
-/* metres from the runway's paved rectangle (0 inside), and the local position */
+/* meters from the runway's paved rectangle (0 inside), and the local position */
 static double runway_dist(int ap, double x, double y, double *along, double *across)
 {
     const Airport *a = &g_ap[ap];
@@ -110,7 +110,7 @@ static int is_water(double x, double y)
     if (bay_val(x, y) < 1.0 && island_val(x, y) >= 1.0) return 1;
     if (x > 13000 && x < 23000 && y > -1500 && y < 3500 && vnoise(x / 300.0, y / 300.0) > 0.70
         && runway_dist(AP_SALTMARSH, x, y, NULL, NULL) > 250) return 1;
-    if (x < -15000 && y < coast_y(x) + 700 && x > -20500 && fabs(x + 16800) < 900 && y < 600) return 1;  /* Alder harbour */
+    if (x < -15000 && y < coast_y(x) + 700 && x > -20500 && fabs(x + 16800) < 900 && y < 600) return 1;  /* Alder harbor */
     return 0;
 }
 
@@ -235,7 +235,7 @@ uint8_t ground_color(double x, double y, double dist, int night, double t)
             /* markings are widened with distance so they stay visible */
             if (fabs(ac) > w - fmax(1.0, dist * 0.004)) return WHITE;                          /* edge lines */
             if ((al < 28 || al > a->len - 28) && fabs(ac) < w - 3) return ((int)floor((ac + w) / 3.0) & 1) ? WHITE : DGRAY;   /* piano keys */
-            if (fabs(ac) < fmax(0.6, dist * 0.003) && fmod(al, 60.0) < 30.0) return WHITE;     /* centre line */
+            if (fabs(ac) < fmax(0.6, dist * 0.003) && fmod(al, 60.0) < 30.0) return WHITE;     /* center line */
             if (((al > 300 && al < 350) || (al > a->len - 350 && al < a->len - 300)) && fabs(ac) > w * 0.35 && fabs(ac) < w * 0.75) return WHITE;  /* aiming points */
             return DGRAY;
         }
@@ -250,6 +250,108 @@ uint8_t ground_color(double x, double y, double dist, int night, double t)
             }
         }
     }
+}
+
+/* ------------------------------------------------------------------ */
+/*  full color                                                         */
+/* ------------------------------------------------------------------ */
+const double SUN_X = -0.55, SUN_Y = -0.62, SUN_Z = 0.56;        /* about 230 degrees, 34 up */
+
+static uint32_t rgb(double r, double g, double b)
+{
+    int R = (int)(r + 0.5), G = (int)(g + 0.5), B = (int)(b + 0.5);
+    R = R < 0 ? 0 : R > 255 ? 255 : R; G = G < 0 ? 0 : G > 255 ? 255 : G; B = B < 0 ? 0 : B > 255 ? 255 : B;
+    return TC(R, G, B);
+}
+
+static uint32_t scale(const double c[3], double k) { return rgb(c[0] * k, c[1] * k, c[2] * k); }
+
+/* the patchwork: each field its own crop */
+static const double CROPS[6][3] = {
+    { 104, 150, 62 }, { 76, 128, 52 }, { 198, 176, 92 }, { 132, 100, 64 }, { 132, 170, 78 }, { 170, 168, 84 } };
+
+uint32_t ground_rgb(double x, double y, double dist, int night, double t)
+{
+    int ap = 0, s = surface_at(x, y, &ap);
+    double c[3] = { 90, 140, 60 }, k = 1.0;
+    int near = dist < 3000.0;
+    if (s != SURF_RUNWAY && dist > 400.0 && dist < 9000.0) {          /* far runways stay visible (as above) */
+        int i;
+        for (i = 0; i < AIRPORT_COUNT; i++)
+            if (runway_dist(i, x, y, NULL, NULL) < dist * 0.010) return night ? rgb(26, 26, 32) : rgb(84, 86, 92);
+    }
+    switch (s) {
+        case SURF_WATER: {
+            double depth = fmin(1.0, fabs(y - coast_y(x)) / 900.0), n = vnoise(x / 60.0, y / 60.0 + t * 0.05);
+            if (bay_val(x, y) < 1.0) depth = fmin(depth, fmin(1.0, (1.0 - bay_val(x, y)) * 2.0 + 0.15));
+            c[0] = 24 + 26 * (1 - depth); c[1] = 70 + 60 * (1 - depth); c[2] = 118 + 30 * (1 - depth);
+            k = 0.92 + 0.12 * n;
+            if (night) return rgb(8 + 6 * n, 14 + 8 * n, 34 + 12 * n);
+            if (dist < 1500.0 && (hash2((int)floor(x / 10.0), (int)floor(y / 10.0 + t * 0.7)) & 63) == 0) return rgb(220, 236, 244);   /* glints */
+            break;
+        }
+        case SURF_BEACH:  c[0] = 218; c[1] = 200; c[2] = 146; k = 0.94 + 0.1 * vnoise(x / 40.0, y / 40.0); break;
+        case SURF_GRASS:  c[0] = 96; c[1] = 152; c[2] = 66; k = 0.95 + 0.08 * ((int)floor(x / 14.0) & 1); break;   /* mown stripes */
+        case SURF_ROCK:   c[0] = 132; c[1] = 122; c[2] = 108; k = 0.80 + 0.35 * vnoise(x / 120.0, y / 120.0); break;
+        case SURF_FOREST: {
+            double n = vnoise(x / 45.0 + 9, y / 45.0);
+            c[0] = 40; c[1] = 86; c[2] = 42;
+            k = near ? 0.70 + 0.45 * n : 0.88;
+            break;
+        }
+        case SURF_TOWN: {
+            double bx = fmod(fabs(x), 120.0), by = fmod(fabs(y), 120.0);
+            if (!near) { c[0] = 128; c[1] = 118; c[2] = 112; break; }
+            if (bx < 14 || by < 14) { c[0] = 74; c[1] = 74; c[2] = 80; break; }        /* streets */
+            switch (hash2((int)floor(x / 120.0), (int)floor(y / 120.0)) % 5) {
+                case 0: c[0] = 176; c[1] = 82; c[2] = 60; break;    /* tiled roofs */
+                case 1: c[0] = 112; c[1] = 114; c[2] = 124; break;  /* slate */
+                case 2: c[0] = 160; c[1] = 150; c[2] = 134; break;  /* concrete */
+                case 3: c[0] = 150; c[1] = 96; c[2] = 70; break;
+                default: c[0] = 92; c[1] = 150; c[2] = 70; break;   /* a park */
+            }
+            k = (bx < 22 || by < 22) ? 0.72 : 1.0;                 /* the shady side of each block */
+            break;
+        }
+        case SURF_RUNWAY: {
+            const Airport *a = &g_ap[ap];
+            double al, ac, w;
+            int white = 0;
+            runway_dist(ap, x, y, &al, &ac);
+            w = a->wid / 2;
+            if (dist < 3500) {
+                if (fabs(ac) > w - fmax(1.0, dist * 0.004)) white = 1;
+                else if ((al < 28 || al > a->len - 28) && fabs(ac) < w - 3) white = ((int)floor((ac + w) / 3.0) & 1);
+                else if (fabs(ac) < fmax(0.6, dist * 0.003) && fmod(al, 60.0) < 30.0) white = 1;
+                else if (((al > 300 && al < 350) || (al > a->len - 350 && al < a->len - 300)) && fabs(ac) > w * 0.35 && fabs(ac) < w * 0.75) white = 1;
+            }
+            if (night) return white && dist < 900 ? rgb(70, 70, 74) : rgb(22, 22, 28);
+            if (white) return rgb(232, 232, 228);
+            {   /* asphalt, darker down the middle where the tires run */
+                double wear = 1.0 - 0.12 * exp(-(ac / (w * 0.35)) * (ac / (w * 0.35)));
+                return rgb(78 * wear, 80 * wear, 86 * wear);
+            }
+        }
+        default: {                                     /* farmland */
+            double fx = x / 420.0, fy = y / 300.0;
+            uint32_t h = hash2((int)floor(fx), (int)floor(fy));
+            double ex = (fx - floor(fx)) * 420.0, ey = (fy - floor(fy)) * 300.0;
+            const double *cr = CROPS[h % 6];
+            c[0] = cr[0]; c[1] = cr[1]; c[2] = cr[2];
+            k = 0.94 + 0.10 * vnoise(x / 90.0, y / 90.0);
+            if (near && (ex < 7 || ey < 7)) { c[0] = 52; c[1] = 92; c[2] = 42; k = 1.0; }    /* hedgerows */
+            else if (near && (h & 0x100) && ((int)floor((h & 0x200 ? ex : ey) / 9.0) & 1)) k *= 0.93;   /* furrows */
+            break;
+        }
+    }
+    if (night) return scale(c, 0.10);
+    if (y > 3500.0 && s != SURF_WATER) {                  /* hillsides: lit by the sun, or in shade */
+        double hx = ground_h(x + 25, y) - ground_h(x - 25, y), hy = ground_h(x, y + 25) - ground_h(x, y - 25);
+        double nx = -hx / 50.0, ny = -hy / 50.0, len = sqrt(nx * nx + ny * ny + 1);
+        double lit = (nx * SUN_X + ny * SUN_Y + SUN_Z) / len;
+        k *= 0.55 + 0.75 * fmax(0.0, lit);
+    }
+    return scale(c, k);
 }
 
 /* ------------------------------------------------------------------ */

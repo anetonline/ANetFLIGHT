@@ -12,22 +12,30 @@
 #include "pilot.h"
 #include "flight.h"
 #include "ibbs.h"
+#include "caps.h"
+#include "snd.h"
+#include "pal.h"
+#include "hd.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #ifdef _WIN32
+#include <windows.h>
 #include <direct.h>
 #include <process.h>
+#include <io.h>
 #define getpid _getpid
 #define strcasecmp _stricmp
 #else
 #include <strings.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
-#define ANETFLIGHT_VERSION "1.0.1"
+#define ANETFLIGHT_VERSION "1.1.0"
 #define MENU_IDLE_MS       (5 * 60 * 1000)
 
 static Pilot g_pilot;
@@ -40,11 +48,24 @@ static int   g_have_pilot = 0;
  *    local/stdio session: lines 1-2 become 0 / 0.
  * 2. On Windows, comm type 0 still carries a baud rate, which makes
  *    OpenDoors try a serial port; line 3 becomes 0.
- * A real handle is never touched; OpenDoors gets a copy, not the BBS's file.
- * Only a file named *door32.sys is ever rewritten: a DOOR.SYS starts with
- * "COM0:", which also reads as 0. */
-static char g_fixed_drop[64];
+ * A real handle is never touched; OpenDoors gets a copy, not the BBS's file. */
+static char g_fixed_drop[128];
+#ifndef _WIN32
+static char g_drop_dir[64];
+#endif
 
+/* the private copy goes as soon as OpenDoors has read it, and on any exit */
+static void drop_cleanup(void)
+{
+    if (g_fixed_drop[0]) { remove(g_fixed_drop); g_fixed_drop[0] = 0; }
+#ifndef _WIN32
+    if (g_drop_dir[0]) { rmdir(g_drop_dir); g_drop_dir[0] = 0; }
+#endif
+}
+
+/* Only a file named *door32.sys is ever rewritten: a DOOR.SYS starts with
+   "COM0:", which also reads as 0, and turning it into a DOOR32.SYS copy
+   made the door quit at once (errorlevel 3) on Windows. */
 static int is_door32(const char *path)
 {
     size_t n = strlen(path);
@@ -58,7 +79,7 @@ static void fix_drop_file(int argc, char *argv[])
         if (strcasecmp(argv[i], "-D") == 0 || strcasecmp(argv[i], "-DROPFILE") == 0) {
             FILE *in = fopen(argv[i + 1], "r"), *out;
             char line[256], l1[64] = "", l2[64] = "";
-            int n = 0, neg, local_win = 0;
+            int n = 0, neg, local_win = 0, ok;
             if (!in) return;
             if (!is_door32(argv[i + 1])) { fclose(in); return; }
             if (!fgets(l1, sizeof l1, in) || !fgets(l2, sizeof l2, in)) { fclose(in); return; }
@@ -70,22 +91,118 @@ static void fix_drop_file(int argc, char *argv[])
             rewind(in);
 #ifdef _WIN32
             snprintf(g_fixed_drop, sizeof g_fixed_drop, "od%ddoor32.sys", (int)getpid());
-#else
-            snprintf(g_fixed_drop, sizeof g_fixed_drop, "/tmp/od%ddoor32.sys", (int)getpid());
-#endif
             out = fopen(g_fixed_drop, "w");
-            if (!out) { fclose(in); g_fixed_drop[0] = '\0'; return; }
+#else
+            /* a private folder and a file that must not exist yet: nothing
+             * another account put in /tmp can be followed or read */
+            strcpy(g_drop_dir, "/tmp/anetflight-drop-XXXXXX");
+            if (!mkdtemp(g_drop_dir)) { fclose(in); g_drop_dir[0] = 0; return; }
+            snprintf(g_fixed_drop, sizeof g_fixed_drop, "%s/door32.sys", g_drop_dir);
+            {
+                int fd = open(g_fixed_drop, O_WRONLY | O_CREAT | O_EXCL, 0600);
+                out = fd < 0 ? NULL : fdopen(fd, "w");
+                if (fd >= 0 && !out) close(fd);
+            }
+#endif
+            atexit(drop_cleanup);
+            if (!out) { fclose(in); drop_cleanup(); return; }
             while (fgets(line, sizeof line, in)) {
                 n++;
                 if (n <= 2) fputs(neg ? "0\n" : line, out);
                 else if (n == 3 && local_win) fputs("0\n", out);
                 else fputs(line, out);
             }
-            fclose(in); fclose(out);
+            ok = !ferror(in) && !ferror(out);
+            fclose(in);
+            if (fclose(out)) ok = 0;
+            if (!ok) { drop_cleanup(); return; }
             argv[i + 1] = g_fixed_drop;
             return;
         }
     }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Start in the door's own folder                                     */
+/* ------------------------------------------------------------------ */
+/* Every file the door keeps (data/, hub/sync.json) is relative to the
+ * working directory.  Synchronet starts a door in its own folder, but Mystic
+ * and some others start it in the BBS's folder.  Unless the working folder
+ * already holds the door's files (data/pilots, hub/sync.json) or its
+ * program, move to the program's folder, first making the drop-file path
+ * (and OpenDoors' DOORDROP_INI / BBSDEV_DRP) absolute so they still point at
+ * the right files. */
+static int exists(const char *p)
+{
+#ifdef _WIN32
+    return _access(p, 0) == 0;
+#else
+    return access(p, F_OK) == 0;
+#endif
+}
+
+static char g_abs_path[3][1100];
+
+static const char *absolute(const char *path, int slot)
+{
+#ifdef _WIN32
+    if (!_fullpath(g_abs_path[slot], path, sizeof g_abs_path[slot])) return path;
+    return g_abs_path[slot];
+#else
+    char cwd[512];
+    if (path[0] == '/' || !getcwd(cwd, sizeof cwd) || strlen(cwd) + strlen(path) + 2 > sizeof g_abs_path[slot]) return path;
+    snprintf(g_abs_path[slot], sizeof g_abs_path[slot], "%s/%s", cwd, path);
+    return g_abs_path[slot];
+#endif
+}
+
+static void absolute_env(const char *var, int slot)
+{
+    const char *v = getenv(var);
+    if (!v || !*v) return;
+    v = absolute(v, slot);
+#ifdef _WIN32
+    {
+        static char kv[2][1200];
+        snprintf(kv[slot - 1], sizeof kv[0], "%s=%s", var, v);
+        _putenv(kv[slot - 1]);
+    }
+#else
+    setenv(var, v, 1);
+#endif
+}
+
+static void go_home(int argc, char *argv[])
+{
+    char exe[1024], *slash;
+    int i;
+    if (exists("hub/sync.json") || exists("data/pilots")) return;
+#ifdef _WIN32
+    {
+        DWORD n = GetModuleFileNameA(NULL, exe, sizeof exe);
+        if (n == 0 || n >= sizeof exe) return;
+        slash = strrchr(exe, '\\');
+        if (!slash) slash = strrchr(exe, '/');
+    }
+#else
+    {
+        ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+        if (n <= 0) return;
+        exe[n] = 0;
+        slash = strrchr(exe, '/');
+    }
+#endif
+    if (!slash || exists(slash + 1)) return;           /* already in the program's folder */
+    slash[slash == exe ? 1 : 0] = 0;
+    for (i = 1; i < argc - 1; i++)
+        if (strcasecmp(argv[i], "-D") == 0 || strcasecmp(argv[i], "-DROPFILE") == 0) { argv[i + 1] = (char *)absolute(argv[i + 1], 0); break; }
+    absolute_env("DOORDROP_INI", 1);
+    absolute_env("BBSDEV_DRP", 2);
+#ifdef _WIN32
+    if (_chdir(exe) != 0) return;
+#else
+    if (chdir(exe) != 0) return;
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -98,6 +215,7 @@ static int wait_key(int ms)
         int k;
         int64_t left = (int64_t)(end - term_now());
         if (left <= 0 || !term_online()) return KEY_NONE;
+        snd_poll();                                   /* keeps the music going round */
         k = term_key(left > 500 ? 500 : (int)left);
         if (k != KEY_NONE) return k;
     }
@@ -178,7 +296,7 @@ static void weather_text(const Weather *w, char *out, size_t n)
 /* ------------------------------------------------------------------ */
 static void show_result(const char *title, const FlightResult *r, long best_before, long career_before, int rank, int scored)
 {
-    static const char *PARTS[6] = { "Smoothness", "Touchdown zone", "Centre line", "Lined up", "Stopped on runway", "Approach and speed" };
+    static const char *PARTS[6] = { "Smoothness", "Touchdown zone", "Center line", "Lined up", "Stopped on runway", "Approach and speed" };
     static const int MAXP[6] = { 300, 200, 150, 100, 100, 150 };
     char t[100], a[24], upbuf[40];
     const char *big_fallback = NULL;
@@ -204,18 +322,11 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
                 scr_putc(x + 1, 3 + j / 2, ' ', ATTR(GRAY, BLACK));
             }
         }
-        /* resolve only the top 8 pixel rows */
-        for (j = 0; j < 4; j++) {
-            int x;
-            for (x = 0; x < PX_W; x++) {
-                uint8_t tp = g_px[j * 2][x], bt = g_px[j * 2 + 1][x];
-                if (tp == bt) scr_putc(x + 1, 3 + j, tp < 8 ? ' ' : 0xDB, tp < 8 ? ATTR(GRAY, tp) : ATTR(tp, BLACK));
-                else if (bt < 8) scr_putc(x + 1, 3 + j, 0xDF, ATTR(tp, bt));
-                else scr_putc(x + 1, 3 + j, 0xDC, ATTR(bt, tp & 7));
-            }
-        }
+        gfx_resolve_rows(3, 8);                          /* only the top 8 pixel rows */
     }
     if (big_fallback) scr_center(5, big_fallback, big_attr);
+    if (r->outcome == OUT_LANDED && r->score >= 700)            /* wings: gold for an A, silver B, bronze... */
+        gfx_hd_screen(HD_BADGE_0 + (r->score >= 850 ? 0 : 1), 544, 32, 1, 0);
     scr_center(8, r->line, ATTR(WHITE, BLACK));
     y = 10;
     if (r->outcome == OUT_LANDED || r->outcome == OUT_WRONG || r->outcome == OUT_NOTDONE) {
@@ -229,7 +340,7 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
             scr_printf(60, y, ATTR(WHITE, BLACK), "%4d / %d", r->part[i], MAXP[i]);
         }
         y++;
-        snprintf(t, sizeof t, "Touchdown %d fpm at %d kt, %.0f m along, %.1f m off centre, %.0f\xF8 off line",
+        snprintf(t, sizeof t, "Touchdown %d fpm at %d kt, %.0f m along, %.1f m off center, %.0f\xF8 off line",
                  (int)floor(r->fpm + 0.5), (int)floor(r->kt + 0.5), r->along, fabs(r->across), r->align);
         scr_center(y++, t, ATTR(DGRAY, BLACK));
     } else if (r->outcome == OUT_FIELD) {
@@ -252,7 +363,8 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
             snprintf(t, sizeof t, "+%ld career points: %s  (%s)", g_pilot.career - career_before, a, pilot_rank(g_pilot.career));
             scr_center(y++, t, ATTR(LCYAN, BLACK));
             if (strcmp(pilot_rank(career_before), pilot_rank(g_pilot.career))) {
-                snprintf(t, sizeof t, "Promoted: you're now a %s!", pilot_rank(g_pilot.career));
+                const char *rk = pilot_rank(g_pilot.career);
+                snprintf(t, sizeof t, "Promoted: you're now %s %s!", strchr("AEIOU", rk[0]) ? "an" : "a", rk);
                 scr_center(y++, t, ATTR(YELLOW, BLACK));
             }
         }
@@ -266,6 +378,11 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
     }
     footer("Press ENTER");
     scr_flush();
+    if (r->outcome != OUT_QUIT) {
+        int good = r->outcome == OUT_LANDED && r->score >= 600;
+        snd_jingle(good);
+        if (good) snd_music(MUS_RESULTS);
+    }
     while (term_online()) {
         int k = wait_key(MENU_IDLE_MS);
         if (k == KEY_NONE || k == KEY_ENTER || k == ' ' || k == 'Q' || k == KEY_ESC) break;
@@ -322,6 +439,7 @@ static int briefing(const Mission *m, const char *title)
     scr_printf(3, 8, ATTR(LCYAN, BLACK), "Weather:  %s", t);
     y = put_lines(3, 10, m->brief, ATTR(WHITE, BLACK), 20);
     (void)y;
+    gfx_hd_screen(HD_SIDE(m->plane, 4), 416, 24, 2, 0);       /* the aircraft, level, twice the size */
     snprintf(t, sizeof t, "Rotate %d kt   approach %d kt   flaps below %d kt   never exceed %d kt",
              (int)pl->vr, (int)pl->vref, (int)pl->vfe, (int)pl->vne);
     scr_put(3, 21, t, ATTR(DGRAY, BLACK));
@@ -473,6 +591,7 @@ static void free_flight(void)
         snprintf(t, sizeof t, "\xAE %s \xAF", g_planes[pl].name);
         scr_put(16, 8, t, ATTR(row == 2 ? BLACK : WHITE, row == 2 ? CYAN : BLACK));
         scr_put(3, 10, g_planes[pl].blurb, ATTR(DGRAY, BLACK));
+        gfx_hd_screen(HD_SIDE(pl, 4), 416, 56, 2, 0);
         scr_put(3, 12, "Airfields of the Saltwind Coast:", ATTR(YELLOW, BLACK));
         for (i = 0; i < AIRPORT_COUNT; i++) {
             char el[16];
@@ -574,27 +693,28 @@ static void show_boards(void)
 }
 
 /* ------------------------------------------------------------------ */
-/*  help and settings                                                  */
+/*  help and options                                                   */
 /* ------------------------------------------------------------------ */
 static const char *const HELP[] = {
     "\x01" "FLYING",
     "You fly by attitude, like a real pilot: the arrows set where the nose",
-    "points and how far the wings are banked, and the aeroplane holds it.",
+    "points and how far the wings are banked, and the airplane holds it.",
     "",
-    "  \x02" "Down\x03 nose up      \x02Up\x03 nose down     (Settings can swap them)",
+    "  \x02" "Down\x03 nose up      \x02Up\x03 nose down     (Options can swap them)",
     "  \x02Left / Right\x03 bank (in the air) or steer (on the ground)",
     "  \x02Space\x03 roll the wings level",
     "  \x02" "A\x03 more power      \x02Z\x03 less power",
     "  \x02" "F\x03 flaps down      \x02R\x03 flaps up       \x02G\x03 gear up/down (Swift)",
     "  \x02" "B\x03 brakes on/off   \x02V\x03 cockpit or side view   \x02H\x03 flight-path marker",
     "  \x02T\x03 speed up time in the cruise   \x02P\x03 pause   \x02Q\x03 abandon the flight",
+    "  \x02" "C\x03 change the display: 16, 256, 24-bit color or HD (also on the title)",
     "",
     "Pitch controls the airspeed: nose down to go faster, up to slow down.",
     "Power controls climbing: more power climbs, less descends. Too slow,",
     "or the nose too high, and the wing stalls: lower the nose at once!",
     "",
     "\x01" "LANDING",
-    "Line up with the runway a few kilometres out. Flaps down, slow to the",
+    "Line up with the runway a few kilometers out. Flaps down, slow to the",
     "approach speed shown in the briefing, and come down the 3 degree glide",
     "path. The PAPI lights left of the runway show two white and two red when",
     "you're on it; all white is too high, all red too low. ALIGN and GLIDE on",
@@ -606,10 +726,17 @@ static const char *const HELP[] = {
     "  ALT above the sea, AGL above the ground, CLIMB in feet per minute",
     "  The \xAF line names the runway you're lined up for, and how far it is.",
     "  The green marker in the cockpit view (H) shows where you're really going.",
+    "  In HD the panel is real gauges: airspeed, attitude, altimeter, climb,",
+    "  compass (the yellow mark points to your runway), the approach needles",
+    "  (fly toward them: centered is right on the glide path) and engine RPM.",
+    "",
+    "\x01" "SOUND",
+    "  On SyncTERM: the engine, the wind, the tires, the stall horn and music.",
+    "  Options (O on the title) turns sound, the engine or music off.",
     "",
     "\x01" "SCORING",
     "Every landing is graded out of 1000: how gently (300), where on the",
-    "runway (200), on the centre line (150), lined up (100), stopped on the",
+    "runway (200), on the center line (150), lined up (100), stopped on the",
     "runway (100), and a steady approach at the right speed (150).",
     "Your career is the sum of your best score on each mission. Better",
     "careers earn ranks, from Student Pilot to Ace of the Coast. Missions",
@@ -643,48 +770,91 @@ static void show_help(void)
     }
 }
 
-static void settings(void)
+static void options(void)
 {
     for (;;) {
         int k;
-        frame("Settings");
-        scr_put(3, 4, "[1] Pitch keys:", ATTR(GRAY, BLACK));
-        scr_put(20, 4, g_pilot.invert ? "Up arrow raises the nose" : "Up arrow lowers the nose (like a real stick)", ATTR(WHITE, BLACK));
-        scr_put(3, 5, "[2] Flight-path marker:", ATTR(GRAY, BLACK));
-        scr_put(27, 5, g_pilot.hud ? "on" : "off", ATTR(WHITE, BLACK));
-        footer("1 or 2 to change   Q back");
+        frame("Options");
+        scr_put(3, 4, "Your terminal:", ATTR(DGRAY, BLACK));
+        scr_printf(18, 4, ATTR(LCYAN, BLACK), "%.60s", caps_describe());
+        key_label(5, 6, "[C]olors", 0);
+        scr_printf(22, 6, ATTR(WHITE, BLACK), "%s", caps_color_name(g_pilot.colors));
+        if (term_24bit()) {                               /* a taste of it */
+            int i;
+            for (i = 0; i < 24; i++) scr_putc2(50 + i, 6, 0xDD, pal_hsv(180 + i * 4, 150, 120 + i * 5), pal_hsv(182 + i * 4, 150, 122 + i * 5));
+        }
+        key_label(5, 8, "[S]ound", 0);
+        scr_printf(22, 8, ATTR(WHITE, BLACK), "%s", g_pilot.sound ? "ON" : "OFF");
+        key_label(5, 9, "[E]ngine", 0);
+        scr_printf(22, 9, ATTR(WHITE, BLACK), "%s", g_pilot.engine ? "ON" : "OFF");
+        key_label(5, 10, "[M]usic", 0);
+        scr_printf(22, 10, ATTR(WHITE, BLACK), "%s", g_pilot.music ? "ON" : "OFF");
+        scr_printf(30, 9, ATTR(DGRAY, BLACK), "(%s)", snd_describe());
+        key_label(5, 12, "[P]itch keys", 0);
+        scr_put(22, 12, g_pilot.invert ? "Up arrow raises the nose" : "Up arrow lowers the nose (like a real stick)", ATTR(WHITE, BLACK));
+        key_label(5, 13, "[F]light-path marker", 0);
+        scr_put(27, 13, g_pilot.hud ? "ON" : "OFF", ATTR(WHITE, BLACK));
+        scr_put(5, 16, "Colors: Auto uses the most your terminal says it can show. 256 and", ATTR(DGRAY, BLACK));
+        scr_put(5, 17, "24-bit give a real sky, sunsets and haze; HD (SyncTERM 2.0) adds the", ATTR(DGRAY, BLACK));
+        scr_put(5, 18, "cockpit, a panel of real gauges, and the aircraft in detail.", ATTR(DGRAY, BLACK));
+        scr_put(5, 19, "C changes the display on the title screen and in flight too.", ATTR(DGRAY, BLACK));
+        scr_put(5, 21, "On a slow connection, 16 colors sends the least.", ATTR(DGRAY, BLACK));
+        footer("C colors   S sound   E engine   M music   P pitch keys   F marker   Q back");
         scr_flush();
         k = wait_key(MENU_IDLE_MS);
-        if (k == KEY_NONE || k == 'Q' || k == KEY_ESC) return;
-        if (k == '1') g_pilot.invert = !g_pilot.invert;
-        if (k == '2') g_pilot.hud = !g_pilot.hud;
-        pilot_save(&g_pilot);
+        if (k == 'C') { g_pilot.colors = (g_pilot.colors + 1) % NCOLOR_PREFS; caps_set_color(g_pilot.colors); }
+        else if (k == 'S' || k == 'E' || k == 'M') {
+            if (k == 'S') g_pilot.sound = !g_pilot.sound;
+            else if (k == 'E') g_pilot.engine = !g_pilot.engine;
+            else g_pilot.music = !g_pilot.music;
+            g_snd.sound = g_pilot.sound; g_snd.engine = g_pilot.engine; g_snd.music = g_pilot.music;
+            snd_apply();
+            if (k == 'M' && g_pilot.music) snd_music(MUS_TITLE);
+            snd_sfx(SFX_CLICK);
+        }
+        else if (k == 'P' || k == '1') g_pilot.invert = !g_pilot.invert;
+        else if (k == 'F' || k == '2') g_pilot.hud = !g_pilot.hud;
+        else break;
     }
+    pilot_save(&g_pilot);
 }
 
 /* ------------------------------------------------------------------ */
 /*  title                                                              */
 /* ------------------------------------------------------------------ */
-enum { M_MISSIONS, M_DAILY, M_FREE, M_BOARDS, M_HELP, M_SETTINGS, M_QUIT, M_COUNT };
-static const char *const MENU[M_COUNT] = { "[M]issions", "[D]aily", "[F]ree flight", "[L]eaders", "[H]elp", "[S]ettings", "[Q]uit" };
-static const char MENU_KEYS[M_COUNT] = { 'M', 'D', 'F', 'L', 'H', 'S', 'Q' };
+enum { M_MISSIONS, M_DAILY, M_FREE, M_BOARDS, M_HELP, M_OPTIONS, M_QUIT, M_COUNT };
+static const char *const MENU[M_COUNT] = { "[M]issions", "[D]aily", "[F]ree flight", "[L]eaders", "[H]elp", "[O]ptions", "[Q]uit" };
+static const char MENU_KEYS[M_COUNT] = { 'M', 'D', 'F', 'L', 'H', 'O', 'Q' };
 
 static void draw_title(int sel, double t)
 {
     char line[100], c[24];
     int i, x, done = 0;
     view_title(t);
-    {
-        int tw = gfx_text_w2("ANETFLIGHT", 1), x0 = (PX_W - tw) / 2 - 3;
-        gfx_rect(x0, 0, tw + 6, 18, BLUE);                    /* a clean banner behind the name */
-        gfx_hline(18, x0, x0 + tw + 5, LBLUE);
-    }
-    gfx_text_center2(2, "ANETFLIGHT", 1, 2, YELLOW, BLACK);
-    {
-        int x, y;                                            /* gold: a bright top, a darker foot */
-        for (y = 2; y < 16; y++)
-            for (x = 0; x < PX_W; x++)
-                if (g_px[y][x] == YELLOW) g_px[y][x] = y < 4 ? WHITE : y >= 13 ? BROWN : YELLOW;
+    if (gfx_hd()) gfx_hd_add(HD_LOGO, (PX_W * 8 - 480) / 2, 0, 1, 0);     /* the logo, over the approach */
+    else {
+        {
+            int tw = gfx_text_w2("ANETFLIGHT", 1), x0 = (PX_W - tw) / 2 - 3;
+            gfx_rect(x0, 0, tw + 6, 18, BLUE);                    /* a clean banner behind the name */
+            gfx_hline(18, x0, x0 + tw + 5, LBLUE);
+        }
+        gfx_text_center2(2, "ANETFLIGHT", 1, 2, YELLOW, BLACK);
+        if (term_256()) {                                        /* a night-blue banner, lettering in graded gold */
+            int tw = gfx_text_w2("ANETFLIGHT", 1), x0 = (PX_W - tw) / 2 - 3, x, y;
+            for (y = 0; y < 19; y++)
+                for (x = x0; x < x0 + tw + 6 && x < PX_W; x++) {
+                    Color c = g_px[y][x];
+                    if (y == 18) g_px[y][x] = TC(120, 170, 230);
+                    else if (c == YELLOW) g_px[y][x] = pal_mix(TC(255, 246, 196), TC(206, 132, 30), (y - 2) * 256 / 14);
+                    else if (c == BLACK) g_px[y][x] = TC(10, 16, 44);
+                    else g_px[y][x] = pal_mix(TC(16, 40, 110), TC(40, 86, 170), y * 256 / 18);
+                }
+        } else {
+            int x, y;                                            /* gold: a bright top, a darker foot */
+            for (y = 2; y < 16; y++)
+                for (x = 0; x < PX_W; x++)
+                    if (g_px[y][x] == YELLOW) g_px[y][x] = y < 4 ? WHITE : y >= 13 ? BROWN : YELLOW;
+        }
     }
     gfx_resolve(2);
     for (x = 1; x <= SCR_W; x++) scr_putc(x, 1, ' ', ATTR(WHITE, BLUE));
@@ -695,6 +865,11 @@ static void draw_title(int sel, double t)
     comma(g_pilot.career, c, sizeof c);
     snprintf(line, sizeof line, "%s  -  %s  -  %s career points  -  %d of %d missions", g_pilot.name, pilot_rank(g_pilot.career), c, done, MISSION_COUNT);
     scr_put((80 - (int)strlen(line)) / 2, 20, line, ATTR(LCYAN, BLACK));
+    {                                   /* what the screen is showing, and the key that changes it */
+        char disp[40];
+        snprintf(disp, sizeof disp, "Display: %s [C]", caps_display_name());
+        scr_put(80 - (int)strlen(disp), 21, disp, ATTR(YELLOW, BLACK));
+    }
     for (i = 0, x = 3; i < M_COUNT; i++) { key_label(x, 22, MENU[i], i == sel); x += (int)strlen(MENU[i]) + 2; }
     snprintf(line, sizeof line, "ANetFLIGHT v%s  -  by StingRay, A-Net Online BBS", ANETFLIGHT_VERSION);
     scr_put((80 - (int)strlen(line)) / 2, 23, line, ATTR(DGRAY, BLACK));
@@ -706,11 +881,20 @@ static void title_loop(void)
     double t = 0;
     for (;;) {
         int k, i, pick = -1;
+        snd_music(MUS_TITLE);
         draw_title(sel, t);
         scr_flush();
         k = wait_key(MENU_IDLE_MS);
         t += 1.0;
         if (k == KEY_NONE) return;
+        if (k == 'C') {                                   /* the next display */
+            g_pilot.colors = caps_next_color();
+            caps_set_color(g_pilot.colors);
+            pilot_save(&g_pilot);
+            snd_sfx(SFX_CLICK);
+            continue;
+        }
+        if (k == 'S') k = 'O';                            /* Settings became Options */
         if (k == KEY_LEFT || k == KEY_UP) sel = (sel + M_COUNT - 1) % M_COUNT;
         else if (k == KEY_RIGHT || k == KEY_DOWN) sel = (sel + 1) % M_COUNT;
         else if (k == KEY_ENTER || k == ' ') pick = sel;
@@ -724,7 +908,7 @@ static void title_loop(void)
             case M_FREE:     free_flight(); break;
             case M_BOARDS:   show_boards(); break;
             case M_HELP:     show_help(); break;
-            case M_SETTINGS: settings(); break;
+            case M_OPTIONS:  options(); break;
             case M_QUIT:     return;
         }
         if (!term_online()) return;
@@ -747,12 +931,22 @@ static void before_exit(void)
 {
     if (g_have_pilot) pilot_save(&g_pilot);
     ibbs_spawn_sync();
+    snd_stop();
+    caps_stop();
     term_shutdown();
 }
 
 int main(int argc, char *argv[])
 {
     char name[40] = "Pilot";
+    go_home(argc, argv);
+#ifndef _WIN32
+    /* A caller hanging up must read as lost carrier, not kill the door: two of
+     * OpenDoors' socket sends (ODCom.c, the would-block retry and the one-byte
+     * send) don't pass MSG_NOSIGNAL, so a frame big enough to fill the socket
+     * buffer at the wrong moment raised SIGPIPE and skipped every cleanup. */
+    signal(SIGPIPE, SIG_IGN);
+#endif
 #ifdef _WIN32
     _mkdir("data");
 #else
@@ -771,7 +965,7 @@ int main(int argc, char *argv[])
     od_control.od_disable |= DIS_NAME_PROMPT | DIS_BPS_SETTING;
     snprintf(od_control.od_prog_name, sizeof od_control.od_prog_name, "ANetFLIGHT");
     od_init();
-    if (g_fixed_drop[0]) remove(g_fixed_drop);
+    drop_cleanup();
     od_control.od_page_pausing = FALSE;
     od_control.od_inactivity = 0;      /* our own idle timers: a long glide is not idleness */
     od_set_statusline(STATUS_NONE);
@@ -791,6 +985,11 @@ int main(int argc, char *argv[])
     g_have_pilot = 1;
     ibbs_spawn_sync();
     term_init();
+    caps_detect();
+    caps_start();
+    caps_set_color(g_pilot.colors);
+    g_snd.sound = g_pilot.sound; g_snd.engine = g_pilot.engine; g_snd.music = g_pilot.music;
+    snd_start();
     title_loop();
     if (term_online()) goodbye();
     od_exit(0, FALSE);

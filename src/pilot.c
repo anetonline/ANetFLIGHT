@@ -65,6 +65,7 @@ void pilot_load(const char *name, Pilot *p)
     memset(p, 0, sizeof *p);
     snprintf(p->name, sizeof p->name, "%s", name);
     p->hud = 1;
+    p->sound = p->engine = p->music = 1;
     ensure_dirs();
     pilot_path(name, path, sizeof path);
     f = fopen(path, "r");
@@ -83,6 +84,10 @@ void pilot_load(const char *name, Pilot *p)
         else if (!strcmp(line, "daily_best")) p->daily_best = atol(v);
         else if (!strcmp(line, "invert")) p->invert = atoi(v) != 0;
         else if (!strcmp(line, "hud")) p->hud = atoi(v) != 0;
+        else if (!strcmp(line, "colors")) { p->colors = atoi(v); if (p->colors < 0 || p->colors > 4) p->colors = 0; }
+        else if (!strcmp(line, "sound")) p->sound = atoi(v) != 0;
+        else if (!strcmp(line, "engine")) p->engine = atoi(v) != 0;
+        else if (!strcmp(line, "music")) p->music = atoi(v) != 0;
         else if (!strncmp(line, "best", 4)) {
             int m = atoi(line + 4);
             if (m >= 0 && m < MISSION_COUNT) p->best[m] = atol(v);
@@ -106,8 +111,9 @@ void pilot_save(const Pilot *p)
     pilot_path(p->name, path, sizeof path);
     f = open_tmp(path, tmp, sizeof tmp);
     if (!f) return;
-    fprintf(f, "name=%s\ncareer=%ld\ndone=%u\nflights=%ld\nlandings=%ld\ncrashes=%ld\ndaily_day=%ld\ndaily_best=%ld\ninvert=%d\nhud=%d\n",
-            p->name, p->career, p->done, p->flights, p->landings, p->crashes, p->daily_day, p->daily_best, p->invert, p->hud);
+    fprintf(f, "name=%s\ncareer=%ld\ndone=%u\nflights=%ld\nlandings=%ld\ncrashes=%ld\ndaily_day=%ld\ndaily_best=%ld\ninvert=%d\nhud=%d\ncolors=%d\nsound=%d\nengine=%d\nmusic=%d\n",
+            p->name, p->career, p->done, p->flights, p->landings, p->crashes, p->daily_day, p->daily_best, p->invert, p->hud,
+            p->colors, p->sound, p->engine, p->music);
     for (m = 0; m < MISSION_COUNT; m++) fprintf(f, "best%d=%ld\n", m, p->best[m]);
     commit_tmp(f, tmp, path);
 }
