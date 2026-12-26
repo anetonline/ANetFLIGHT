@@ -36,7 +36,7 @@
 #include "exepath.h"
 #endif
 
-#define ANETFLIGHT_VERSION "1.1.0"
+#include "version.h"
 #define MENU_IDLE_MS       (5 * 60 * 1000)
 
 static Pilot g_pilot;
@@ -788,6 +788,8 @@ static void options(void)
             int i;
             for (i = 0; i < 24; i++) scr_putc2(50 + i, 6, 0xDD, pal_hsv(180 + i * 4, 150, 120 + i * 5), pal_hsv(182 + i * 4, 150, 122 + i * 5));
         }
+        if (caps_hd_why_not()) scr_put(22, 7, caps_hd_why_not(), ATTR(YELLOW, BLACK));
+        else if (gfx_hd() && !gfx_scene_on()) scr_put(22, 7, "Smooth scenery needs a SyncTERM built with JPEG XL.", ATTR(YELLOW, BLACK));
         key_label(5, 8, "[S]ound", 0);
         scr_printf(22, 8, ATTR(WHITE, BLACK), "%s", g_pilot.sound ? "ON" : "OFF");
         key_label(5, 9, "[E]ngine", 0);
@@ -830,6 +832,8 @@ static void options(void)
 enum { M_MISSIONS, M_DAILY, M_FREE, M_BOARDS, M_HELP, M_OPTIONS, M_QUIT, M_COUNT };
 static const char *const MENU[M_COUNT] = { "[M]issions", "[D]aily", "[F]ree flight", "[L]eaders", "[H]elp", "[O]ptions", "[Q]uit" };
 static const char MENU_KEYS[M_COUNT] = { 'M', 'D', 'F', 'L', 'H', 'O', 'Q' };
+
+static const char *s_title_note;        /* shown once instead of the bottom line */
 
 static void draw_title(int sel, double t)
 {
@@ -877,7 +881,9 @@ static void draw_title(int sel, double t)
     }
     for (i = 0, x = 3; i < M_COUNT; i++) { key_label(x, 22, MENU[i], i == sel); x += (int)strlen(MENU[i]) + 2; }
     snprintf(line, sizeof line, "ANetFLIGHT v%s  -  by StingRay, A-Net Online BBS", ANETFLIGHT_VERSION);
-    scr_put((80 - (int)strlen(line)) / 2, 23, line, ATTR(DGRAY, BLACK));
+    if (s_title_note) scr_put((80 - (int)strlen(s_title_note)) / 2, 23, s_title_note, ATTR(YELLOW, BLACK));
+    else scr_put((80 - (int)strlen(line)) / 2, 23, line, ATTR(DGRAY, BLACK));
+    s_title_note = NULL;
 }
 
 static void title_loop(void)
@@ -893,6 +899,7 @@ static void title_loop(void)
         t += 1.0;
         if (k == KEY_NONE) return;
         if (k == 'C') {                                   /* the next display */
+            if (term_24bit() && caps_next_color() == COLOR_16) s_title_note = caps_hd_why_not();      /* HD would have been next */
             g_pilot.colors = caps_next_color();
             caps_set_color(g_pilot.colors);
             pilot_save(&g_pilot);

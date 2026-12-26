@@ -378,8 +378,11 @@ static void draw_rain_rich(double t)
 /* ------------------------------------------------------------------ */
 /*  HD: the view as a picture (scene.c)                                */
 /* ------------------------------------------------------------------ */
-static uint8_t g_rgb[SC_W * SC_H * 3];
+static uint8_t g_rgb[SC_WMAX * SC_HMAX * 3];
 static int g_div = 1;                                 /* 2: half size, for a slow machine */
+
+static int pic_w(void) { return PX_W * g_hds->cw / g_div; }
+static int pic_h(void) { return PX_H / 2 * g_hds->ch / g_div; }
 
 /* Encode what is in g_rgb and queue it.  `t0`: when drawing it began.  The
  * picture gets smaller (softer) while the caller's line is slow to answer,
@@ -390,7 +393,7 @@ static int scene_send(uint64_t t0)
     static int q = 1;
     static double cost = 30;
     static uint64_t changed = 0;
-    int W = SC_W / g_div, H = SC_H / g_div, lag = term_picture_lag(), ms;
+    int W = pic_w(), H = pic_h(), lag = term_picture_lag(), ms;
     size_t n;
     const uint8_t *p = pic_encode(g_rgb, W, H, DIST[q], &n);
     uint64_t now = term_now();
@@ -412,7 +415,7 @@ static int scene_view_cockpit(const Sim *s, const Weather *w, int hud, double t)
     uint64_t t0 = term_now();
     double px, py;
     int plane = (int)(s->pl - g_planes);
-    scene_cockpit(g_rgb, g_div, s, w, t);
+    scene_cockpit(g_rgb, pic_w(), pic_h(), s, w, t);
     if (!scene_send(t0)) return 0;
     gfx_hd_add(HD_COWL(plane < 3 ? plane : 0), (PX_W * 8 - 360) / 2, PX_H * 8 - 48, 1, 0);
     gfx_hd_add(HD_REF, 40 * 8 - 28, (int)CY * 8 + 4 - 4, 1, 0);
@@ -638,7 +641,7 @@ void view_side(const Sim *s, const Weather *w, const RunwayEnd *target, double t
         double yy = PX_H - 7 - s->agl / g_scale;       /* between rows, not on them */
         uint64_t t0 = term_now();
         if (yy < 4) yy = 4;
-        scene_side(g_rgb, g_div, s, w, target, gp, X * 8 + 4, (yy + 2) * 8, g_scale / 8, ax, ay, facing, t);
+        scene_side(g_rgb, pic_w(), pic_h(), s, w, target, gp, X * 8 + 4, (yy + 2) * 8, g_scale / 8, ax, ay, facing, t);
         if (scene_send(t0)) {
             gfx_hd_add(id, X * 8 + 4 - HD_SIDE_W / 2, (int)((yy - 1) * 8) + 4 - HD_SIDE_H / 2, 1, facing < 0);
             return;

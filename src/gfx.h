@@ -47,7 +47,7 @@ void gfx_hd_add(int id, int X, int Y, int zoom, int flip);
  * starting at `first` pointing `deg` clockwise from 12 o'clock, in the
  * gauge whose top left is (X, Y). */
 void gfx_hd_screen(int id, int X, int Y, int zoom, int flip);
-void gfx_hd_slice(int id, int X, int Y, int ox, int oy, int w, int h, int flip);
+void gfx_hd_horizon(int id, int X, int Y, int shift, int flip);
 void gfx_hd_needle(int first, int X, int Y, double deg);
 
 /* Sprites: rows of characters, '.' transparent, '0'-'9' 'a'-'f' a DOS

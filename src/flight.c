@@ -264,7 +264,7 @@ static void panel_bottom(Flight *f, int y)
 /* ------------------------------------------------------------------ */
 /*  the HD panel: round gauges on rows 19-22, a read-out beside them   */
 /* ------------------------------------------------------------------ */
-#define PANEL_Y ((19 - 1) * 16)               /* screen pixels: the top of row 19 */
+#define PANEL_Y ((19 - 1) * 16)               /* in 8 x 16 cells: the top of row 19 */
 static double rpm_of(const Sim *s)            /* 0 idle .. 1 full power; < 0 stopped */
 {
     if (!s->engine || s->crashed) return -1;
@@ -330,8 +330,7 @@ static void draw_panel_hd(Flight *f)
         shift = (int)floor(clampd(pitch, -15, 15) * HD_AI_PX_PER_DEG / c + 0.5);
         if (shift > HD_AI_SHIFT) shift = HD_AI_SHIFT;
         if (shift < -HD_AI_SHIFT) shift = -HD_AI_SHIFT;
-        gfx_hd_slice(HD_AIS_0 + k, x + (HD_GAUGE - HD_AI_HOLE) / 2, PANEL_Y + (HD_GAUGE - HD_AI_HOLE) / 2,
-                     0, HD_AI_SHIFT - shift, HD_AI_HOLE, HD_AI_HOLE, roll > 0 ? 1 : 0);
+        gfx_hd_horizon(HD_AIS_0 + k, x, PANEL_Y, shift, roll > 0 ? 1 : 0);
         gfx_hd_screen(HD_AI, x, PANEL_Y, 1, 0);
     }
     x += HD_GAUGE;
@@ -667,10 +666,11 @@ static int read_keys(Flight *f)
                 break;
             case 'C': {                                    /* the next display (V is the view) */
                 char t[48];
+                const char *why = term_24bit() && caps_next_color() == COLOR_16 ? caps_hd_why_not() : NULL;      /* HD would have been next */
                 f->p->colors = caps_next_color();
                 caps_set_color(f->p->colors);
                 snprintf(t, sizeof t, "Display: %s", caps_display_name());
-                say(f, t, LCYAN, 2);
+                if (why) say(f, why, YELLOW, 5); else say(f, t, LCYAN, 2);
                 scr_invalidate();
                 break;
             }

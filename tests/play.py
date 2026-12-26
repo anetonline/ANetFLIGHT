@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Calls the door over a socket, the way a BBS does, and plays it.
 
-    tests/play.py anetflight                 plain ANSI, HD and a hang-up
+    tests/play.py anetflight                 plain ANSI, HD in every cell size,
+                                             a screen mode without HD, hang-ups
     tests/play.py --land build-test/anetflight   the autopilot flies First Hop
                                              (needs a build with ANF_TESTING)
 
 HD is tested by answering the way SyncTERM 2.0 does.  If djxl (libjxl) is
 installed, the pictures are decoded and looked at too.  Anything before the
 program is run as a prefix: tests/play.py arch -x86_64 ./anetflight"""
-import base64, os, re, select, shutil, socket, subprocess, sys, tempfile, time
+import atexit, base64, os, re, select, shutil, socket, subprocess, sys, tempfile, time
 
 APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
 
 
 class Call:
-    def __init__(self, cmd, hd=False, env=None):
+    def __init__(self, cmd, hd=None, env=None):
         self.dir = tempfile.mkdtemp(prefix="anf-play-")
         self.cwd = self.dir
         if hd:                                        # and from a long path: OpenDoors has room for 59 characters
@@ -55,7 +56,7 @@ class Call:
             elif end == b"c" and pre == b"<":
                 out += b"\x1b[<0;1;2;3;4;6;7c"
             elif end == b"t" and arg == b"16":
-                out += b"\x1b[6;16;8t"
+                out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
             elif apc and apc.startswith(b"SyncTERM:"):
                 part = apc.split(b";")
                 if apc == b"SyncTERM:VER":
@@ -124,7 +125,7 @@ class Call:
         self.key(b"\r")
 
 
-def look(jxl, name):
+def look(jxl, name, cell):
     if not jxl.startswith(b"\xff\x0a") and b"JXL " not in jxl[:12]:
         sys.exit("FAILED: %s is not a JPEG XL picture" % name)
     if not shutil.which("djxl"):
@@ -140,7 +141,8 @@ def look(jxl, name):
     px = lambda x, y: tuple(rgb[(y * w + x) * 3:][:3])
     sky, ground, colors = px(w // 2, h // 8), px(w // 80, h * 12 // 25), len({px(x, y) for x in range(0, w, 5) for y in range(0, h, 5)})
     print("  picture %dx%d, %d bytes, sky %s, ground %s, %d colors" % (w, h, len(jxl), sky, ground, colors), flush=True)
-    if (w, h) not in ((640, 272), (320, 136)) or colors < 200 or sky[2] < 120 or sky[2] <= sky[0] or ground[1] <= ground[2]:
+    full = (80 * cell[0], 17 * cell[1])
+    if (w, h) not in (full, (full[0] // 2, full[1] // 2)) or colors < 200 or sky[2] < 120 or sky[2] <= sky[0] or ground[1] <= ground[2]:
         sys.exit("FAILED: that is not the view from the runway")
 
 
@@ -149,7 +151,9 @@ land = args[:1] == ["--land"]
 cmd = args[1:] if land else args
 if not cmd:
     sys.exit(__doc__)
-cmd[-1] = os.path.abspath(cmd[-1])
+home = tempfile.mkdtemp(prefix="anf-home-")              # the door keeps its pilots beside the program
+atexit.register(shutil.rmtree, home, ignore_errors=True)
+cmd[-1] = shutil.copy2(cmd[-1], home)
 print(subprocess.run(cmd + ["--version"], check=True, capture_output=True, text=True).stdout.strip(), flush=True)
 
 if land:
@@ -172,11 +176,24 @@ else:
     if b"\x1b_" in c.raw:
         c.fail("sent SyncTERM codes to a plain terminal")
     c.hang_up()
-    print("HD")
-    c = Call(cmd, hd=True)
-    c.take_off()
-    n = len(c.pictures)
-    c.until(lambda: len(c.pictures) >= n + 40, 60, "40 pictures of the view")
-    look(c.pictures[-1], "the view")
+    for cell in ((8, 16), (9, 16), (8, 14), (8, 8)):
+        print("HD, %dx%d characters" % cell)
+        c = Call(cmd, hd=cell)
+        c.take_off()
+        n = len(c.pictures)
+        c.until(lambda: len(c.pictures) >= n + 40, 60, "40 pictures of the view")
+        look(c.pictures[-1], "the view", cell)
+        if b"LoadPBM" not in c.raw or re.search(rb"SyncTERM:P;Paste(?:(?!MBUF)[^\x1b])*\x1b", c.raw):
+            c.fail("a sprite pasted without the mask: SyncTERM ignores a JXL's alpha")
+        c.hang_up()
+    print("a screen mode without HD")
+    c = Call(cmd, hd=(16, 16))
+    c.until("issions", 30, "title and menu")
+    c.key(b"C")
+    c.until("For HD set SyncTERM's Screen Mode", 10, "C says why there is no HD")
+    c.key(b"O")
+    c.until("For HD set SyncTERM's Screen Mode", 10, "and so does Options")
+    if c.pictures:
+        c.fail("sent HD pictures anyway")
     c.hang_up()
 print("all passed")

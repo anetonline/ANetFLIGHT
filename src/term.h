@@ -92,7 +92,7 @@ void     scr_invalidate(void);         /* next flush repaints everything */
  * blend once.  A cell drawn over after its sprite was registered (a dialog)
  * is left to the text.  dx, dy: screen pixels of the top left; zoom: whole
  * times; flip: 1 mirrored left to right, 2 upside down, 3 both. */
-void     term_set_blit(int on, int alpha);   /* alpha: the sheet has its own (JXL), no mask */
+void     term_set_blit(int on);
 int      term_blit_on(void);
 void     term_blit_clear(void);
 void     scr_blit(int dx, int dy, int sx, int sy, int sw, int sh, int zoom, int flip);

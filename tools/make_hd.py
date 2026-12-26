@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """ANetFLIGHT HD sprites: writes src/hd_data.c and src/hd.h -- one sprite sheet
-for SyncTERM's pixel APCs, as a lossless JPEG XL with alpha (for SyncTERM
-builds that decode JXL) and as a PPM plus PBM mask (for the rest).
+for SyncTERM's pixel APCs, as a lossless JPEG XL (for SyncTERM builds that
+decode JXL) and as a PPM (for the rest), with a PBM mask for both: SyncTERM
+ignores a JXL's alpha.
 Needs Pillow, cjxl and djxl (libjxl-tools), and the DejaVu fonts.
 
   python3 tools/make_hd.py [--png sheet.png]
 
 Sheet pixels are screen pixels: an 8x16 text cell is 8 x 16 of them, and one
-pixel of the flight view (a half block) is 8 x 8.
+pixel of the flight view (a half block) is 8 x 8.  There is a sheet like
+that for each size of cell SyncTERM's screen modes have (CELLS): the same art,
+sampled so that it covers the same cells.
 
 The art is original:
   - an instrument panel: airspeed (one face per aircraft, its own arcs),
@@ -23,14 +26,20 @@ The art is original:
   - the title, and wings for a good landing.
 
 Everything is drawn at several times the size and shrunk, so edges are
-smooth.  The PPM's edge pixels are blended over a dark gray and the mask
-keeps alpha >= 50%; the JXL keeps real alpha, and SyncTERM blends it over
-whatever is on screen.  PPM samples are BT.709-encoded (SyncTERM decodes them
-so), the JXL is sRGB."""
+smooth.  Edge pixels are
+blended over a dark gray and the mask keeps alpha >= 50%.  PPM samples are
+BT.709-encoded (SyncTERM decodes them so), the JXL is sRGB."""
 import hashlib, math, pathlib, subprocess, sys, tempfile
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SHEET_W = 640
+CELLS = [(8, 16),          # 80x25, LCD 80x25, 80x30, 132x37 and others
+         (9, 16),          # VGA 80x25
+         (8, 14),          # EGA 80x25, 80x28, 132x28, 132x34
+         (8, 8)]           # 80x43, 80x50, 80x60, CGA 80x25, 132x50 ...
+CELL_W, CELL_H = CELLS[0]  # the one being drawn
+def X(w): return max(1, (w * CELL_W * 2 + 8) // 16)      # a width in its pixels
+def Y(h): return max(1, (h * CELL_H * 2 + 16) // 32)     # and a height
 BACK = (28, 30, 34)                  # what PPM edge pixels are blended over
 FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 FONT_C = '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf'
@@ -106,7 +115,7 @@ class Canvas:
             rr = i / s.k
             gd.ellipse([(cx - rr) * s.k, (cy - rr) * s.k, (cx + rr) * s.k, (cy + rr) * s.k], fill=rgba(lerp(inner, outer, (i / n) ** 1.6), a))
         s.im.alpha_composite(g)
-    def done(s): return s.im.resize((s.w, s.h), Image.LANCZOS)
+    def done(s, size=None): return s.im.resize(size or (X(s.w), Y(s.h)), Image.LANCZOS)
 
 
 def pol(cx, cy, r, deg):
@@ -417,19 +426,20 @@ def bt709(v):
     e = 4.5 * lin if lin < 0.018 else 1.099 * lin ** 0.45 - 0.099
     return max(0, min(255, round(e * 255)))
 
-def render(w, h, fn, k=6):
+def render(w, h, fn, k=6, out=None):
     c = Canvas(w, h, k)
     fn(c)
-    return c.done()
+    return c.done(out)
 
 def rotate_side(img, pitch):
     """nose up for pitch > 0, about the middle of the frame"""
-    big = img.resize((img.width * 4, img.height * 4), Image.LANCZOS)
+    big = img.resize((SIDE_W * 4, SIDE_H * 4), Image.LANCZOS)
     big = big.rotate(pitch, resample=Image.BICUBIC, center=(big.width / 2, big.height / 2))
-    return big.resize(img.size, Image.LANCZOS)
+    return big.resize((X(SIDE_W), Y(SIDE_H)), Image.LANCZOS)
 
-def main():
-    root = pathlib.Path(__file__).resolve().parent.parent
+def make_sheet():
+    """the sheet for CELL_W: a dict of everything the C files need"""
+    SHEET_W = X(globals()["SHEET_W"])
     sprites = []                                         # (enum name, image, crop?)
     def add(name, img, crop=True): sprites.append((name, img, crop))
 
@@ -441,7 +451,7 @@ def main():
     add('HD_NAV', render(G, G, face_nav), False)
     add('HD_TACH', render(G, G, face_tach), False)
     for r in range(AI_ROLLS):
-        add(f'HD_AIS_{r}', render(AI_HOLE, AI_HOLE + 2 * AI_SHIFT, lambda c, r=r: ai_strip(c, r * 5)), False)
+        add(f'HD_AIS_{r}', render(AI_HOLE, AI_HOLE + 2 * AI_SHIFT, lambda c, r=r: ai_strip(c, r * 5), out=(X(AI_HOLE) + X(AI_HOLE) % 2, Y(AI_HOLE + 2 * AI_SHIFT))), False)      # an even width: it sits in the middle of the face
     for kind in ('long', 'short', 'bug'):
         for i in range(NEEDLE_STEPS + 1):
             add(f'HD_N{kind.upper()}_{i}', render(G, G, lambda c, i=i, kind=kind: needle(c, i * 90 / NEEDLE_STEPS, kind), 8))
@@ -451,10 +461,10 @@ def main():
     add('HD_REF', render(56, 14, reference))
     add('HD_FPM', render(32, 18, path_marker))
     for p in PLANES:
-        base = render(SIDE_W, SIDE_H, lambda c, p=p: side_plane(c, p, True), 6)
+        base = render(SIDE_W, SIDE_H, lambda c, p=p: side_plane(c, p, True), 6, (SIDE_W, SIDE_H) if (CELL_W, CELL_H) == CELLS[0] else (SIDE_W * 4, SIDE_H * 4))
         for i, pitch in enumerate(PITCHES): add(f'HD_SIDE_{p["name"].upper()}_{i}', rotate_side(base, pitch))
     swift = PLANES[2]
-    base = render(SIDE_W, SIDE_H, lambda c: side_plane(c, swift, False), 6)
+    base = render(SIDE_W, SIDE_H, lambda c: side_plane(c, swift, False), 6, (SIDE_W, SIDE_H) if (CELL_W, CELL_H) == CELLS[0] else (SIDE_W * 4, SIDE_H * 4))
     for i, pitch in enumerate(PITCHES): add(f'HD_SIDEUP_{i}', rotate_side(base, pitch))
     add('HD_LOGO', render(480, 144, title_logo, 4))
     for r in range(3): add(f'HD_BADGE_{r}', render(96, 36, lambda c, r=r: badge(c, r), 6))
@@ -481,7 +491,7 @@ def main():
     W = SHEET_W
     px = sheet.load()
     ppm = bytearray(f'P6\n{W} {H}\n255\n'.encode())
-    bits = []
+    bits, solid = [], []
     for yy in range(H):
         row = []
         for xx in range(W):
@@ -489,6 +499,7 @@ def main():
             on = a >= 128
             row.append(1 if on else 0)
             c = lerp(BACK, (r, g, b), a / 255) if on else BACK
+            solid.append(tuple(int(round(v)) for v in c))
             ppm += bytes(bt709(v) for v in c)
         bits.append(row)
     pbm = bytearray(f'P4\n{W} {H}\n'.encode())
@@ -497,23 +508,36 @@ def main():
             v = 0
             for k in range(8): v = v << 1 | (bits[yy][x0 + k] if x0 + k < W else 0)
             pbm.append(v)
-    with tempfile.TemporaryDirectory() as td:
-        png = pathlib.Path(td) / 's.png'; jxl = pathlib.Path(td) / 's.jxl'
-        sheet.save(png)
-        subprocess.run(['cjxl', str(png), str(jxl), '-d', '0', '-e', '9', '--quiet'], check=True, capture_output=True)
-        jx = jxl.read_bytes()
-        back = pathlib.Path(td) / 'b.png'                 # it must decode to the same pixels
-        subprocess.run(['djxl', str(jxl), str(back), '--quiet'], check=True, capture_output=True)
-        dec = Image.open(back).convert('RGBA')
-        if list(dec.getdata()) != list(sheet.getdata()): sys.exit('JXL round trip changed the pixels')
-
-    tag = hashlib.sha256(bytes(ppm) + bytes(pbm) + jx).hexdigest()[:10]
-    names = (f'anfhd-{tag}.ppm', f'anfhd-{tag}.pbm', f'anfhd-{tag}.jxl')
+    def jxl_of(im):                                   # lossless
+        with tempfile.TemporaryDirectory() as td:
+            png, jxl, back = (pathlib.Path(td) / n for n in ('s.png', 's.jxl', 'b.png'))
+            im.save(png)
+            subprocess.run(['cjxl', str(png), str(jxl), '-d', '0', '-e', '9', '--quiet'], check=True, capture_output=True)
+            subprocess.run(['djxl', str(jxl), str(back), '--quiet'], check=True, capture_output=True)
+            if list(Image.open(back).convert(im.mode).getdata()) != list(im.getdata()): sys.exit('JXL round trip changed the pixels')
+            return jxl.read_bytes()
+    flat = Image.new('RGB', (W, H)); flat.putdata(solid)
+    jx = jxl_of(flat)
+    # the PPM and PBM keep the names they had when the JXL held the alpha, so
+    # that callers who have them needn't get them again
+    tag = hashlib.sha256(bytes(ppm) + bytes(pbm) + jxl_of(sheet)).hexdigest()[:10]
+    jtag = hashlib.sha256(jx).hexdigest()[:10]
+    names = (f'anfhd-{tag}.ppm', f'anfhd-{tag}.pbm', f'anfhd-{jtag}.jxl')
 
     if '--png' in sys.argv:
+        path = pathlib.Path(sys.argv[sys.argv.index('--png') + 1])
         prev = Image.new('RGBA', (W, H), (60, 0, 60, 255)); prev.alpha_composite(sheet)
-        prev.resize((W * 2, H * 2), Image.NEAREST).save(sys.argv[sys.argv.index('--png') + 1])
+        prev.resize((W * 2, H * 2), Image.NEAREST).save(path.with_name(f'{path.stem}-{CELL_W}x{CELL_H}{path.suffix}'))
 
+    rect = ',\n'.join(f'    {{ {pos[i][0]}, {pos[i][1]}, {img.width}, {img.height}, {frames[i][0]}, {frames[i][1]}, {frames[i][2]}, {frames[i][3]} }}' for i, (_, img, _) in enumerate(sprites))
+    return dict(cw=CELL_W, ch=CELL_H, W=W, H=H, sprites=sprites, names=names, ppm=ppm, pbm=pbm, jx=jx, rect=rect)
+
+def main():
+    global CELL_W, CELL_H
+    root = pathlib.Path(__file__).resolve().parent.parent
+    sheets = []
+    for CELL_W, CELL_H in CELLS: sheets.append(make_sheet())
+    sprites = sheets[0]['sprites']
     def arr(b): return ',\n'.join(','.join(str(x) for x in b[i:i + 24]) for i in range(0, len(b), 24))
     hdr = ['/* ANetFLIGHT -- the HD sprite sheet (src/hd_data.c).  Generated by tools/make_hd.py: do not edit. */',
            '#ifndef ANF_HD_H', '#define ANF_HD_H', '',
@@ -528,21 +552,36 @@ def main():
             f'#define HD_PITCHES {len(PITCHES)}                  /* {PITCHES[0]} .. {PITCHES[-1]} degrees, 5 apart */',
             '#define HD_ASI(plane)   (HD_ASI_PIPIT + (plane))', '#define HD_COWL(plane)  (HD_COWL_PIPIT + (plane))',
             '#define HD_SIDE(plane, i) (HD_SIDE_PIPIT_0 + (plane) * HD_PITCHES + (i))', '',
-            'extern const HdRect g_hd_rect[HD_COUNT];',
+            '/* one sheet for each size of SyncTERM character cell */',
+            'typedef struct {',
+            '    int cw, ch;                                              /* the cell in pixels */',
+            '    const HdRect *rect;                                      /* [HD_COUNT] */',
+            '    const char *ppm_file, *pbm_file, *jxl_file;              /* the names in the cache */',
+            '    const unsigned char *ppm, *pbm, *jxl;',
+            '    unsigned ppm_size, pbm_size, jxl_size;',
+            '} HdSheet;',
+            '#define HD_SHEETS 4',
+            'extern const HdSheet g_hd_sheets[HD_SHEETS];',
+            'extern const HdSheet *g_hds;                                 /* the one in use (caps.c) */', '',
+            '#define g_hd_rect     (g_hds->rect)',
             'extern const short g_hd_asi_top[3];       /* each airspeed face: knots at the end of the scale */', '',
-            'extern const char HD_PPM_FILE[], HD_PBM_FILE[], HD_JXL_FILE[];',
-            'extern const unsigned HD_PPM_SIZE, HD_PBM_SIZE, HD_JXL_SIZE;',
-            'extern const unsigned char HD_PPM[], HD_PBM[], HD_JXL[];', '', '#endif', '']
-    rect = ',\n'.join(f'    {{ {pos[i][0]}, {pos[i][1]}, {img.width}, {img.height}, {frames[i][0]}, {frames[i][1]}, {frames[i][2]}, {frames[i][3]} }}' for i, (_, img, _) in enumerate(sprites))
-    out = ['/* ANetFLIGHT -- HD sprite sheet.  Generated by tools/make_hd.py: do not edit. */', '#include "hd.h"', '',
-           f'const HdRect g_hd_rect[HD_COUNT] = {{\n{rect}\n}};',
-           'const short g_hd_asi_top[3] = { ' + ', '.join(str(p['top']) for p in PLANES) + ' };', '',
-           f'const char HD_PPM_FILE[] = "{names[0]}";', f'const char HD_PBM_FILE[] = "{names[1]}";', f'const char HD_JXL_FILE[] = "{names[2]}";',
-           f'const unsigned HD_PPM_SIZE = {len(ppm)}u;', f'const unsigned char HD_PPM[{len(ppm)}] = {{', arr(ppm), '};',
-           f'const unsigned HD_PBM_SIZE = {len(pbm)}u;', f'const unsigned char HD_PBM[{len(pbm)}] = {{', arr(pbm), '};',
-           f'const unsigned HD_JXL_SIZE = {len(jx)}u;', f'const unsigned char HD_JXL[{len(jx)}] = {{', arr(jx), '};', '']
+'#endif', '']
+    out = ['/* ANetFLIGHT -- HD sprite sheets.  Generated by tools/make_hd.py: do not edit. */', '#include "hd.h"', '',
+           'const short g_hd_asi_top[3] = { ' + ', '.join(str(p['top']) for p in PLANES) + ' };', '']
+    table = []
+    for sh in sheets:
+        CELL_W, CELL_H = sh['cw'], sh['ch']
+        n = f'{CELL_W}X{CELL_H}'
+        out += [f'static const HdRect RECT{n}[HD_COUNT] = {{\n{sh["rect"]}\n}};']
+        for k, v in (('PPM', sh['ppm']), ('PBM', sh['pbm']), ('JXL', sh['jx'])):
+            out += [f'static const unsigned char {k}{n}[{len(v)}] = {{', arr(v), '};']
+        a, b, c = sh['names']
+        table += [f'    {{ {CELL_W}, {CELL_H}, RECT{n}, "{a}", "{b}", "{c}",',
+                  f'      PPM{n}, PBM{n}, JXL{n}, sizeof PPM{n}, sizeof PBM{n}, sizeof JXL{n} }},']
+    out += ['const HdSheet g_hd_sheets[HD_SHEETS] = {'] + table + ['};', 'const HdSheet *g_hds = &g_hd_sheets[0];', '']
     (root / 'src/hd.h').write_text('\n'.join(hdr))
     (root / 'src/hd_data.c').write_text('\n'.join(out))
-    print(f'{len(sprites)} sprites, sheet {W}x{H}: PPM {len(ppm)}, PBM {len(pbm)}, JXL {len(jx)} bytes ({names[2]})')
+    for sh in sheets:
+        print(f'{sh["cw"]}x{sh["ch"]} cells: {len(sprites)} sprites, sheet {sh["W"]}x{sh["H"]}: PPM {len(sh["ppm"])}, PBM {len(sh["pbm"])}, JXL {len(sh["jx"])} bytes ({sh["names"][2]})')
 
 main()

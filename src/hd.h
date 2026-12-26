@@ -141,11 +141,19 @@ enum {
 #define HD_COWL(plane)  (HD_COWL_PIPIT + (plane))
 #define HD_SIDE(plane, i) (HD_SIDE_PIPIT_0 + (plane) * HD_PITCHES + (i))
 
-extern const HdRect g_hd_rect[HD_COUNT];
-extern const short g_hd_asi_top[3];       /* each airspeed face: knots at the end of the scale */
+/* one sheet for each size of SyncTERM character cell */
+typedef struct {
+    int cw, ch;                                              /* the cell in pixels */
+    const HdRect *rect;                                      /* [HD_COUNT] */
+    const char *ppm_file, *pbm_file, *jxl_file;              /* the names in the cache */
+    const unsigned char *ppm, *pbm, *jxl;
+    unsigned ppm_size, pbm_size, jxl_size;
+} HdSheet;
+#define HD_SHEETS 4
+extern const HdSheet g_hd_sheets[HD_SHEETS];
+extern const HdSheet *g_hds;                                 /* the one in use (caps.c) */
 
-extern const char HD_PPM_FILE[], HD_PBM_FILE[], HD_JXL_FILE[];
-extern const unsigned HD_PPM_SIZE, HD_PBM_SIZE, HD_JXL_SIZE;
-extern const unsigned char HD_PPM[], HD_PBM[], HD_JXL[];
+#define g_hd_rect     (g_hds->rect)
+extern const short g_hd_asi_top[3];       /* each airspeed face: knots at the end of the scale */
 
 #endif

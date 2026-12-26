@@ -83,7 +83,7 @@ void caps_stop(void)
     if (s_ice) term_ctl("\x1b[?35l\x1b[?33l");
     term_set_ice(0);
     term_set_sync(0);
-    term_set_blit(0, 0);
+    term_set_blit(0);
     gfx_set_hd(0);
     s_ice = s_sync = s_hd = 0;
 }
@@ -115,13 +115,32 @@ int caps_can_24bit(void)
 }
 
 /* HD: SyncTERM's pixel operations (CTerm feature 4) with the extended
- * palette, a cache that answers, the 8x16 cells the sheet is drawn for, and
+ * palette, a cache that answers, character cells there is a sheet for, and
  * SyncTERM 2.0: everything in a race moves every frame, and only 2.0's
  * synchronized output shows the text and the sprites over it as one. */
+static const HdSheet *sheet(void)
+{
+    int i;
+    for (i = 0; i < HD_SHEETS; i++)
+        if (g_caps.cell_w == g_hd_sheets[i].cw && g_caps.cell_h == g_hd_sheets[i].ch) return &g_hd_sheets[i];
+    return NULL;
+}
 int caps_can_hd(void)
 {
     return g_caps.cterm && g_caps.ctda && g_caps.pixels && g_caps.ext_pal && s_cache && !s_hd_failed &&
-           g_caps.rev_major >= 2 && g_caps.cell_w == 8 && g_caps.cell_h == 16;
+           g_caps.rev_major >= 2 && sheet() != NULL;
+}
+
+/* Why this SyncTERM can't show HD, and what to do about it: up to 58
+ * characters.  NULL when it can, or when the terminal isn't SyncTERM. */
+const char *caps_hd_why_not(void)
+{
+    if (!g_caps.cterm || caps_can_hd()) return NULL;
+    if (!g_caps.ctda || g_caps.rev_major < 2) return "HD needs SyncTERM 2.0 or newer.";
+    if (!g_caps.pixels || !g_caps.ext_pal) return "HD needs SyncTERM running in a window, not text mode.";
+    if (!s_cache || s_hd_failed) return "HD is off: SyncTERM couldn't save the art in its cache.";
+    if (g_caps.cell_w <= 0 || g_caps.cell_h <= 0) return "HD is off: SyncTERM didn't give its character size.";
+    return "For HD set SyncTERM's Screen Mode to 80x25.";
 }
 int caps_hd_on(void) { return s_hd; }
 
@@ -181,30 +200,34 @@ static int store(const char *name, const unsigned char *data, unsigned size)
 
 /* The sheet goes into this BBS's SyncTERM cache once (the name carries a
  * hash of the art, and SyncTERM keeps the file between calls), then into
- * image buffer 1 each session: the lossless JPEG XL with its alpha where
- * SyncTERM decodes JXL, else the PPM and its PBM mask. */
+ * image buffer 1 each session: the lossless JPEG XL where SyncTERM decodes
+ * it, else the PPM.  The PBM mask cuts the sprites out of either: SyncTERM
+ * drops a JPEG XL's alpha. */
 static int hd_prepare(void)
 {
-    int alpha = g_caps.jxl == 1, ok;
+    int jxl = g_caps.jxl == 1, ok;
+    const char *art;
+    unsigned art_size;
     char t[128];
     if (s_hd_ready) return 1;
     if (s_hd_failed) return 0;
-    ok = alpha ? cached(HD_JXL_FILE, 2500) == 1 : cached(HD_PPM_FILE, 2500) == 1 && cached(HD_PBM_FILE, 2500) == 1;
+    g_hds = sheet();
+    art = jxl ? g_hds->jxl_file : g_hds->ppm_file;
+    art_size = jxl ? g_hds->jxl_size : g_hds->ppm_size;
+    ok = cached(art, 2500) == 1 && cached(g_hds->pbm_file, 2500) == 1;
     if (!ok) {
-        unsigned kb = (alpha ? HD_JXL_SIZE : HD_PPM_SIZE + HD_PBM_SIZE) * 4 / 3 / 1024 + 1;
+        unsigned kb = (art_size + g_hds->pbm_size) * 4 / 3 / 1024 + 1;
         char line[80];
         scr_clear(ATTR(GRAY, BLACK));
         scr_center(11, "Sending the HD graphics to your terminal...", ATTR(WHITE, BLACK));
         snprintf(line, sizeof line, "about %u KB, once: SyncTERM keeps them for this BBS", kb);
         scr_center(13, line, ATTR(DGRAY, BLACK));
         scr_flush();
-        ok = alpha ? store(HD_JXL_FILE, HD_JXL, HD_JXL_SIZE)
-                   : store(HD_PPM_FILE, HD_PPM, HD_PPM_SIZE) && store(HD_PBM_FILE, HD_PBM, HD_PBM_SIZE);
+        ok = store(art, jxl ? g_hds->jxl : g_hds->ppm, art_size) && store(g_hds->pbm_file, g_hds->pbm, g_hds->pbm_size);
         scr_invalidate();
     }
     if (!ok) { s_hd_failed = 1; return 0; }          /* full cache, or a read-only one: stay in 24-bit */
-    if (alpha) snprintf(t, sizeof t, APC "C;LoadJXL;B=1;%s" ST, HD_JXL_FILE);
-    else snprintf(t, sizeof t, APC "C;LoadPPM;B=1;%s" ST APC "C;LoadPBM;%s" ST, HD_PPM_FILE, HD_PBM_FILE);
+    snprintf(t, sizeof t, APC "C;%s;B=1;%s" ST APC "C;LoadPBM;%s" ST, jxl ? "LoadJXL" : "LoadPPM", art, g_hds->pbm_file);
     term_ctl(t);
     s_hd_ready = 1;
     return 1;
@@ -218,7 +241,7 @@ void caps_set_color(int pref)
     else if (pref == COLOR_256 || (pref == COLOR_AUTO && caps_can_256())) d = DEPTH_256;
     if (pref == COLOR_HD && !s_hd && !caps_can_24bit()) d = caps_can_256() ? DEPTH_256 : DEPTH_16;
     term_set_depth(d);
-    term_set_blit(s_hd, s_hd && g_caps.jxl == 1);
+    term_set_blit(s_hd);
     gfx_set_hd(s_hd);
     gfx_set_scene(s_hd && g_caps.jxl == 1);          /* the view itself as a picture, where it decodes JPEG XL */
 }

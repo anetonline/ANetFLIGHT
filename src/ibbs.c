@@ -14,6 +14,7 @@
 #endif
 #include "ibbs.h"
 #include "sha256.h"
+#include "version.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
@@ -25,6 +26,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winhttp.h>
+#define WIDE2(s) L##s
+#define WIDE(s) WIDE2(s)
 #include <direct.h>
 #define MKDIR(p) _mkdir(p)
 #define RMDIR(p) _rmdir(p)
@@ -243,7 +246,7 @@ static char *http(const char *url, const char *body, const char *sig, long *stat
     if (!WinHttpCrackUrl(wide, 0, 0, &u)) return NULL;
     host[u.dwHostNameLength] = 0; path[u.dwUrlPathLength] = 0; extra[u.dwExtraInfoLength] = 0;
     wcscpy(full, path); wcscat(full, extra);
-    ses = WinHttpOpen(L"ANetFLIGHT/1.0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    ses = WinHttpOpen(L"ANetFLIGHT/" WIDE(ANETFLIGHT_VERSION), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) goto done;
     {   /* Windows 7 SP1 doesn't turn TLS 1.2 on by default */
         DWORD prot = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;

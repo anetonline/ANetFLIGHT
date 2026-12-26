@@ -91,8 +91,8 @@ it can do.
   coast is drawn in full color: a patchwork of fields with hedgerows, forest,
   towns with red and slate roofs, sunlit and shaded hillsides, a sky that
   deepens overhead with the sun in it, soft-edged clouds, and haze that
-  fades the distance instead of a hard wall. **HD** (SyncTERM 2.0 in a
-  graphical mode with an 8x16 font) adds the cowling ahead of you, the
+  fades the distance instead of a hard wall. **HD** (SyncTERM 2.0
+  running in a window) adds the cowling ahead of you, the
   gauges, the aircraft in detail in the side view and the briefing, and a
   few more touches. The first time, the art is sent once (about 400 KB) and
   SyncTERM keeps it. *Auto* uses the most your terminal says it can show.
@@ -106,6 +106,16 @@ it can do.
   switched off; the choices are kept.
 
 Press **C** on the title screen or in flight to change the display.
+
+HD works in SyncTERM's PC screen modes: 80x25 (also LCD, VGA and EGA 80x25),
+80x28 up to 80x60, and the 132 column ones. **80x25** fills the window best.
+SyncTERM keeps the mode separately for each BBS: edit the BBS's entry in its
+directory (F2) and set Screen Mode there. Where HD isn't possible, Options
+says what to change.
+
+The smooth view outside also needs a SyncTERM built with JPEG XL, which is an
+optional part of it. Without that, the gauges and the aircraft are in HD and
+the scenery is drawn in blocks; Options says so.
 
 ## Slow connection?
 

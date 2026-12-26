@@ -303,8 +303,7 @@ void scr_invalidate(void) { g_front_valid = 0; t_attr = -1; t_x = t_y = -1; g_re
 /*  Pixel sprites                                                      */
 /* ------------------------------------------------------------------ */
 /* Cells are 8x16 pixels whenever sprites are on (caps.c checks). */
-#define CW 8
-#define CH 16
+static int CW = 8, CH = 16;           /* a character cell in pixels (term_set_blit) */
 #define MAXBLIT 128
 #define SNAPCELLS 8192
 typedef struct {
@@ -314,7 +313,7 @@ typedef struct {
     int snap;                           /* g_snap index: those cells when it was registered */
 } Blit;
 static Blit g_new[MAXBLIT], g_shown[MAXBLIT];
-static int  g_nnew = 0, g_nshown = 0, g_blit = 0, g_alpha = 0, g_nsnap = 0;
+static int  g_nnew = 0, g_nshown = 0, g_blit = 0, g_nsnap = 0;
 /* the picture behind the text (term_picture) */
 static const uint8_t *g_pic;                  /* this frame's, NULL: none new */
 static size_t g_picn = 0;
@@ -332,9 +331,10 @@ static unsigned char g_draw[MAXBLIT];
 static char  g_ctl[64 * 1024];                /* this frame's pastes, sent in one go */
 static size_t g_nctl = 0;
 
-void term_set_blit(int on, int alpha)
+void term_set_blit(int on)
 {
-    g_blit = !!on; g_alpha = !!alpha;
+    g_blit = !!on;
+    if (on) { CW = g_caps.cell_w; CH = g_caps.cell_h; }
     g_nnew = g_nshown = g_nsnap = 0;
     scr_invalidate();
 }
@@ -451,14 +451,13 @@ static void blit_plan(void)
 
 static void paste(const Blit *b, int sx, int sy, int sw, int sh, int dx, int dy)
 {
-    char z[40] = "", m[48] = "";
+    char z[40] = "";
     if (sw <= 0 || sh <= 0) return;
     if (g_nctl + 220 >= sizeof g_ctl) { g_ctl[g_nctl] = 0; term_ctl(g_ctl); g_nctl = 0; }
     if (b->zoom > 1) snprintf(z, sizeof z, ";ZX=%d;ZY=%d", b->zoom, b->zoom);
-    if (!g_alpha) snprintf(m, sizeof m, ";MBUF;MX=%d;MY=%d", sx, sy);
     g_nctl += (size_t)snprintf(g_ctl + g_nctl, sizeof g_ctl - g_nctl,
-                               "\x1b_SyncTERM:P;Paste;SX=%d;SY=%d;SW=%d;SH=%d;DX=%d;DY=%d%s%s%s;B=1\x1b\\",
-                               sx, sy, sw, sh, dx, dy, z, b->flip == 3 ? ";FX;FY" : b->flip == 2 ? ";FY" : b->flip ? ";FX" : "", m);
+                               "\x1b_SyncTERM:P;Paste;SX=%d;SY=%d;SW=%d;SH=%d;DX=%d;DY=%d%s%s;MBUF;MX=%d;MY=%d;B=1\x1b\\",
+                               sx, sy, sw, sh, dx, dy, z, b->flip == 3 ? ";FX;FY" : b->flip == 2 ? ";FY" : b->flip ? ";FX" : "", sx, sy);
 }
 
 /* after the text: paste them, in order, so later ones stay on top */

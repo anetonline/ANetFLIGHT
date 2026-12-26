@@ -49,21 +49,26 @@ void gfx_set_scene(int on) { g_scene = !!on; g_pic = NULL; }
 int  gfx_scene_on(void) { return g_scene; }
 void gfx_picture(const uint8_t *jxl, size_t size, int zoom) { g_pic = jxl; g_picn = size; g_pic_zoom = zoom; }
 
+/* Callers place sprites on a screen of 8 x 16 cells; the sheet in use may be
+ * for others. */
+static int sx_of(int x) { return (int)floor((double)x * g_hds->cw / 8 + 0.5); }
+static int sy_of(int y) { return (int)floor((double)y * g_hds->ch / 16 + 0.5); }
+
 void gfx_hd_add(int id, int X, int Y, int zoom, int flip)
 {
     const HdRect *r = &g_hd_rect[id];
     HdBlit h;
-    int k;
+    int k, VW = PX_W * g_hds->cw, VH = PX_H / 2 * g_hds->ch;
     if (!g_hd || g_nhb >= MAXHD || zoom < 1) return;
     h.sx = r->x; h.sy = r->y; h.sw = r->w; h.sh = r->h; h.zoom = zoom; h.flip = flip;
-    h.dx = X + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom;
-    h.dy = Y + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom;
+    h.dx = sx_of(X) + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom;
+    h.dy = sy_of(Y) + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom;
     /* clipped to the view, a whole source pixel at a time (a mirrored
      * sprite loses the other end of its source) */
     if (h.dy < 0) { k = (-h.dy + zoom - 1) / zoom; if (!(flip & 2)) h.sy += k; h.sh -= k; h.dy += k * zoom; }
-    if (h.dy + h.sh * zoom > PX_H * 8) { k = (h.dy + h.sh * zoom - PX_H * 8 + zoom - 1) / zoom; if (flip & 2) h.sy += k; h.sh -= k; }
+    if (h.dy + h.sh * zoom > VH) { k = (h.dy + h.sh * zoom - VH + zoom - 1) / zoom; if (flip & 2) h.sy += k; h.sh -= k; }
     if (h.dx < 0) { k = (-h.dx + zoom - 1) / zoom; if (!(flip & 1)) h.sx += k; h.sw -= k; h.dx += k * zoom; }
-    if (h.dx + h.sw * zoom > PX_W * 8) { k = (h.dx + h.sw * zoom - PX_W * 8 + zoom - 1) / zoom; if (flip & 1) h.sx += k; h.sw -= k; }
+    if (h.dx + h.sw * zoom > VW) { k = (h.dx + h.sw * zoom - VW + zoom - 1) / zoom; if (flip & 1) h.sx += k; h.sw -= k; }
     if (h.sh <= 0 || h.sw <= 0) return;
     g_hb[g_nhb++] = h;
 }
@@ -72,20 +77,20 @@ void gfx_hd_screen(int id, int X, int Y, int zoom, int flip)
 {
     const HdRect *r = &g_hd_rect[id];
     if (!g_hd || zoom < 1) return;
-    scr_blit(X + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom, Y + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom,
+    scr_blit(sx_of(X) + ((flip & 1) ? r->fw - r->ox - r->w : r->ox) * zoom, sy_of(Y) + ((flip & 2) ? r->fh - r->oy - r->h : r->oy) * zoom,
              r->x, r->y, r->w, r->h, zoom, flip);
 }
 
-void gfx_hd_slice(int id, int X, int Y, int ox, int oy, int w, int h, int flip)
+/* The horizon in the attitude gauge at (X, Y): as much of the strip as the
+ * hole in the face shows, `shift` up from its middle. */
+void gfx_hd_horizon(int id, int X, int Y, int shift, int flip)
 {
-    const HdRect *r = &g_hd_rect[id];          /* sliced sprites are never cropped: frame == sheet rectangle */
+    const HdRect *r = &g_hd_rect[id];          /* never cropped: frame == sheet rectangle */
+    int h = sy_of(HD_AI_HOLE), oy = (r->h - h) / 2 - sy_of(shift);
     if (!g_hd) return;
-    if (ox < 0) ox = 0;
     if (oy < 0) oy = 0;
-    if (ox + w > r->w) w = r->w - ox;
-    if (oy + h > r->h) h = r->h - oy;
-    if (w <= 0 || h <= 0) return;
-    scr_blit(X, Y, r->x + ((flip & 1) ? r->w - ox - w : ox), r->y + oy, w, h, 1, flip);
+    if (oy > r->h - h) oy = r->h - h;
+    scr_blit(sx_of(X) + (sx_of(HD_GAUGE) - r->w) / 2, sy_of(Y) + (sy_of(HD_GAUGE) - h) / 2, r->x, r->y + oy, r->w, h, 1, flip);
 }
 
 /* A quarter turn of needles in HD_NEEDLE_STEPS steps; the other quarters
@@ -130,7 +135,7 @@ void gfx_resolve_rows(int first_row, int px_rows)
         g_pic = NULL;
         for (i = 0; i < g_nhb; i++) {
             const HdBlit *h = &g_hb[i];
-            scr_blit(h->dx, h->dy + (first_row - 1) * 16, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
+            scr_blit(h->dx, h->dy + (first_row - 1) * g_hds->ch, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
         }
         g_nhb = 0;
         return;
@@ -166,7 +171,7 @@ void gfx_resolve_rows(int first_row, int px_rows)
     term_blit_clear();                               /* this frame's sprites, over the cells just drawn */
     for (i = 0; i < g_nhb; i++) {
         const HdBlit *h = &g_hb[i];
-        scr_blit(h->dx, h->dy + (first_row - 1) * 16, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
+        scr_blit(h->dx, h->dy + (first_row - 1) * g_hds->ch, h->sx, h->sy, h->sw, h->sh, h->zoom, h->flip);
     }
     g_nhb = 0;
 }

@@ -9,7 +9,7 @@
 
 
 
-# ANetFLIGHT 1.1.0
+# ANetFLIGHT 1.1.1
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -26,7 +26,7 @@ Windows, FreeBSD and macOS.
   coastline, clouds, fog, rain, runway lights and a PAPI; or from the
   side, with the glide path drawn in for you. Both are drawn in CP437
   half-blocks at 12.5 frames a second, in 16, 256 or 24-bit color, and in
-  **HD** on SyncTERM 2.0: the view as a real 640x272 picture, a panel of
+  **HD** on SyncTERM 2.0: the view as a real picture, a panel of
   real gauges, the cowling ahead of you, and the aircraft in detail.
 - **Sound** on SyncTERM: the engine, wind, tires, flaps, gear, the stall
   horn, and three original pieces of music.
@@ -41,6 +41,21 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.1.1
+
+- **HD in nearly every SyncTERM screen mode**: VGA 80x25, EGA 80x25, 80x28,
+  80x43, 80x50, 80x60 and the 132 column modes, as well as 80x25. The scenery
+  is drawn at each mode's own size. Before, HD only came on with 8x16
+  characters, and in the other modes the door quietly showed 24-bit color
+  instead. Thanks to Xbit for finding it.
+- Where SyncTERM still can't show HD, Options and the C key now say so, and
+  what to change. Options also says when the scenery is drawn in blocks
+  because SyncTERM was built without JPEG XL.
+- In SyncTERMs built with JPEG XL, the cowling, the aircraft and the gauge
+  needles had black boxes around them, and the attitude gauge was dark.
+  They are cut out properly now.
+- The Windows version tells the score hub its real version number.
 
 ## What's new in 1.1.0
 

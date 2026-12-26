@@ -294,7 +294,7 @@ int scene_project(double x, double y, double z, double *px, double *py)
     return 1;
 }
 
-static F3 ray(float sx, float sy)                             /* through full-size pixel (sx, sy) */
+static F3 ray(float sx, float sy)                             /* through (sx, sy) of the view */
 {
     float a = (sx - CX) / FOCAL, b = (CYP - sy) / FOCAL, l;
     F3 d;
@@ -350,16 +350,16 @@ static Rgb land(const Weather *w, F3 eye, F3 d, float tg, float t)
     return mix(c, haze(w), fog(w, tg));
 }
 
-/* a soft round light, radius r in picture pixels */
-static void glow(uint8_t *rgb, int W, int H, float x, float y, float r, Rgb c, float power)
+/* a soft round light, radius rx by ry in picture pixels */
+static void glow(uint8_t *rgb, int W, int H, float x, float y, float rx, float ry, Rgb c, float power)
 {
-    int i, j, x0 = (int)floorf(x - r * 2), x1 = (int)ceilf(x + r * 2), y0 = (int)floorf(y - r * 2), y1 = (int)ceilf(y + r * 2);
+    int i, j, x0 = (int)floorf(x - rx * 2), x1 = (int)ceilf(x + rx * 2), y0 = (int)floorf(y - ry * 2), y1 = (int)ceilf(y + ry * 2);
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 >= W) x1 = W - 1;
     if (y1 >= H) y1 = H - 1;
     for (j = y0; j <= y1; j++) for (i = x0; i <= x1; i++) {
-        float dx = i + 0.5f - x, dy = j + 0.5f - y, k = power * expf(-(dx * dx + dy * dy) / (r * r));
+        float dx = i + 0.5f - x, dy = j + 0.5f - y, k = power * expf(-(dx * dx / (rx * rx) + dy * dy / (ry * ry)));
         uint8_t *p = rgb + (j * W + i) * 3;
         if (k < 0.02f) continue;
         if (k > 1) k = 1;
@@ -377,8 +377,9 @@ static Rgb light_rgb(int color)
     return rgb3(255, 252, 240);
 }
 
-static void lights(uint8_t *rgb, int W, int H, int div, const Weather *w)
+static void lights(uint8_t *rgb, int W, int H, const Weather *w)
 {
+    float fx = (float)SC_W / W, fy = (float)SC_H / H;         /* units of the view to a picture pixel */
     int i, lit = w->night || w->vis < 4000 || (w->clouds == 2 && w->rain);
     float vmax = fminf((float)w->vis * 1.6f, 15000);
     for (i = 0; i < g_nlights; i++) {
@@ -416,7 +417,7 @@ static void lights(uint8_t *rgb, int W, int H, int div, const Weather *w)
             pw = 1.3f * (1 - 0.7f * dist / vmax);
         }
         if (px < -20 || px > SC_W + 20 || py < -20 || py > SC_H + 20) continue;
-        glow(rgb, W, H, (float)px / div, (float)py / div, r / div < 0.8f ? 0.8f : r / div, light_rgb(color), pw);
+        glow(rgb, W, H, (float)px / fx, (float)py / fy, fmaxf(0.8f, r / fx), fmaxf(0.8f, r / fy), light_rgb(color), pw);
     }
 }
 
@@ -439,12 +440,15 @@ static void rain(uint8_t *rgb, int W, int H, double t, float slant)
     }
 }
 
-#define GRID 8                        /* full-size pixels between the rays cast in full */
-void scene_cockpit(uint8_t *rgb, int div, const Sim *s, const Weather *w, double time)
+#define GRID 8                        /* units of the view between the rays cast in full */
+/* the first of n picture pixels with its middle in square k, of `size` units in all: ceil(k * GRID * n / size - 1/2) */
+#define FIRST(k, n, size) ((2 * (k) * GRID * (n) + (size) - 1) / (2 * (size)))
+void scene_cockpit(uint8_t *rgb, int W, int H, const Sim *s, const Weather *w, double time)
 {
     static float grid[SC_H / GRID + 3][SC_W / GRID + 3];
     double ch = cos(s->hdg), sh = sin(s->hdg), cp = cos(s->theta), sp = sin(s->theta), cr = cos(s->phi), sr = sin(s->phi);
-    int W = SC_W / div, H = SC_H / div, i, j, gi, gj, gw = SC_W / GRID + 1, gh = SC_H / GRID + 1;
+    float fx = (float)SC_W / W, fy = (float)SC_H / H;         /* units of the view to a picture pixel */
+    int i, j, gi, gj, gw = SC_W / GRID + 1, gh = SC_H / GRID + 1;
     float t = (float)fmod(time, 4096.0);
     if (!ready()) { memset(rgb, 90, (size_t)W * (size_t)H * 3); return; }
     V_f.x = (float)(sh * cp); V_f.y = (float)(ch * cp); V_f.z = (float)sp;
@@ -457,7 +461,7 @@ void scene_cockpit(uint8_t *rgb, int div, const Sim *s, const Weather *w, double
     }
     if (w->clouds == 2 && w->ceiling > 0 && V_eye.z > w->ceiling && V_eye.z < w->ceiling + 300) {      /* in cloud */
         for (j = 0; j < H; j++) for (i = 0; i < W; i++) {
-            float n = noise(i * div / 170.0f + t * 0.8f, j * div / 90.0f + t * 0.3f) - 0.5f;
+            float n = noise(i * fx / 170.0f + t * 0.8f, j * fy / 90.0f + t * 0.3f) - 0.5f;
             put(rgb + (j * W + i) * 3, mul(w->night ? rgb3(20, 22, 30) : rgb3(206, 208, 214), 1 + 0.07f * n));
         }
         return;
@@ -468,7 +472,9 @@ void scene_cockpit(uint8_t *rgb, int div, const Sim *s, const Weather *w, double
          * runs straight from corner to corner: when the middle agrees, the
          * whole square is read off instead of traced. */
         float g00 = grid[gj][gi], g10 = grid[gj][gi + 1], g01 = grid[gj + 1][gi], g11 = grid[gj + 1][gi + 1], lo = 1e9f;
-        int miss = (g00 < 0) + (g10 < 0) + (g01 < 0) + (g11 < 0), hits = 4 - miss, flat = 0, n = GRID / div, a, b;
+        int miss = (g00 < 0) + (g10 < 0) + (g01 < 0) + (g11 < 0), hits = 4 - miss, flat = 0, a, b;
+        /* the picture pixels whose middles are in this square */
+        int a0 = FIRST(gi, W, SC_W), a1 = FIRST(gi + 1, W, SC_W), b0 = FIRST(gj, H, SC_H), b1 = FIRST(gj + 1, H, SC_H);
         float i00 = 0, i10 = 0, i01 = 0, i11 = 0;
         if (g00 >= 0 && g00 < lo) lo = g00;
         if (g10 >= 0 && g10 < lo) lo = g10;
@@ -485,34 +491,36 @@ void scene_cockpit(uint8_t *rgb, int div, const Sim *s, const Weather *w, double
                 if (y >= 0 && y < gh && x >= 0 && x < gw && grid[y][x] >= 0) { hits = 1; if (grid[y][x] < lo) lo = grid[y][x]; }
             }
         }
-        for (b = 0; b < n; b++) for (a = 0; a < n; a++) {
-            float u = (a + 0.5f) / n, v = (b + 0.5f) / n, tg = -1;
+        for (b = b0; b < b1; b++) for (a = a0; a < a1; a++) {
+            float u = (a + 0.5f) * fx / GRID - gi, v = (b + 0.5f) * fy / GRID - gj, tg = -1;
             F3 d = ray((gi + u) * GRID, (gj + v) * GRID);
             Rgb c;
             if (flat) tg = 1 / ((i00 + (i10 - i00) * u) * (1 - v) + (i01 + (i11 - i01) * u) * v);
             else if (hits) tg = march(V_eye, d, lo * (miss ? 0.90f : 0.96f), miss ? 0.02f : 0.03f);
             c = tg < 0 ? sky(w, V_eye, d) : land(w, V_eye, d, tg, t);
             c = clouds(w, V_eye, d, tg, c);
-            put(rgb + ((gj * n + b) * W + gi * n + a) * 3, c);
+            put(rgb + (b * W + a) * 3, c);
         }
     }
-    lights(rgb, W, H, div, w);
+    lights(rgb, W, H, w);
     if (w->rain) rain(rgb, W, H, time, 0.12f);
 }
 
 /* ------------------------------------------------------------------ */
 /*  the side view                                                      */
 /* ------------------------------------------------------------------ */
-void scene_side(uint8_t *rgb, int div, const Sim *s, const Weather *w, const RunwayEnd *target, int gp,
+void scene_side(uint8_t *rgb, int W, int H, const Sim *s, const Weather *w, const RunwayEnd *target, int gp,
                 double px, double py, double mpp, double ax, double ay, int facing, double t)
 {
-    int W = SC_W / div, H = SC_H / div, i, j;
-    float m = (float)(mpp * div), X = (float)(px / div), Y = (float)(py / div);
+    int i, j;
+    float fx = (float)SC_W / W, fy = (float)SC_H / H;         /* units of the view to a picture pixel */
+    float mx = (float)(mpp * fx), m = (float)(mpp * fy);      /* meters to a picture pixel, across and down */
+    float X = (float)(px / fx), Y = (float)(py / fy);
     double sp = s->x * ax + s->y * ay, gps = target ? target->x * ax + target->y * ay : 0;
     Rgb hz = haze(w);
     if (!ready()) { memset(rgb, 90, (size_t)W * (size_t)H * 3); return; }
     for (i = 0; i < W; i++) {
-        double off = (i + 0.5 - X) * m, si = sp + off, wx = s->x + ax * off, wy = s->y + ay * off;
+        double off = (i + 0.5 - X) * mx, si = sp + off, wx = s->x + ax * off, wy = s->y + ay * off;
         int ap = 0, surf = surface_at(wx, wy, &ap);
         float gh = height((float)wx, (float)wy), yg = Y + ((float)s->z - gh) / m, dist = fabsf((float)off), fg = sstep((float)w->vis * 0.35f, (float)w->vis, dist);
         float top[3], tall = 0;                               /* what stands here, in meters */
@@ -520,7 +528,7 @@ void scene_side(uint8_t *rgb, int div, const Sim *s, const Weather *w, const Run
         float foot = 0;                                       /* bare trunk up to here: only its middle is drawn */
         int windows = 0, trunk = 0;
         uint32_t hb = 0;
-        ground_detail(wx, wy, fmax(m, 1.0), top);
+        ground_detail(wx, wy, fmax(mx, 1.0), top);
         g = rgb3(top[0], top[1], top[2]);
         if (w->night) g = mul(g, 0.14f);
         if (surf == SURF_FOREST || surf == SURF_FIELD || surf == SURF_GRASS) {
@@ -555,7 +563,7 @@ void scene_side(uint8_t *rgb, int div, const Sim *s, const Weather *w, const Run
             if (w->night) {
                 c = mix(rgb3(24, 32, 64), rgb3(3, 5, 16), sstep(0.2f, 1, e));
                 {
-                    uint32_t h = hash2((int)(i + sp / m * 0.02), j);
+                    uint32_t h = hash2((int)(i + sp / mx * 0.02), j);
                     if ((h & 1023) == 0 && e > 0.3f) c = mix(c, rgb3(236, 238, 255), 0.3f + 0.7f * ((h >> 16) & 255) / 255.0f);
                 }
             } else if (w->clouds == 2 && z < w->ceiling) c = w->rain ? rgb3(104, 108, 118) : mix(rgb3(156, 160, 170), rgb3(126, 132, 144), e);
@@ -598,21 +606,21 @@ void scene_side(uint8_t *rgb, int div, const Sim *s, const Weather *w, const Run
             }
             put(rgb + (j * W + i) * 3, c);
         }
-        if (surf == SURF_RUNWAY && fmod(fabs(si), 60.0) < fmax(m, 0.8) && yg > 2 && yg < H + 2 && (w->night || w->vis < 4000 || m < 1.5f))
-            glow(rgb, W, H, i + 0.5f, yg - 1.5f, 1.6f / div + 0.6f, rgb3(255, 226, 130), w->night || w->vis < 4000 ? 1.6f : 0.6f);
+        if (surf == SURF_RUNWAY && fmod(fabs(si), 60.0) < fmax(mx, 0.8) && yg > 2 && yg < H + 2 && (w->night || w->vis < 4000 || m < 1.5f))
+            glow(rgb, W, H, i + 0.5f, yg - 1.5f, 1.6f / fx + 0.6f, 1.6f / fy + 0.6f, rgb3(255, 226, 130), w->night || w->vis < 4000 ? 1.6f : 0.6f);
         if (gp && target) {                                   /* the glide path, dashed */
             double along = (gps - si) * facing;
-            if (along > 0 && along < 9000 && (i * div / 6) % 3 == 0) {
+            if (along > 0 && along < 9000 && ((int)(i * fx) / 6) % 3 == 0) {
                 double gz = g_ap[target->ap].elev + along * tan(g_ap[target->ap].gs * DEG) + 15;
-                float gy = Y - 20.0f / div + (float)(s->z - gz) / m;       /* measured from the middle of the airplane */
-                for (j = (int)gy - 1; j <= (int)gy + (div == 1 ? 1 : 0); j++)
+                float gy = Y - 20.0f / fy + (float)(s->z - gz) / m;       /* measured from the middle of the airplane */
+                for (j = (int)gy - 1; j <= (int)gy + (fy < 1.5f ? 1 : 0); j++)
                     if (j >= 0 && j < H && j < yg) put(rgb + (j * W + i) * 3, w->night ? rgb3(255, 130, 255) : rgb3(255, 222, 50));
             }
         }
     }
     if (s->agl < 80 && !w->night) {                           /* its shadow */
-        float ys = Y + (float)s->agl / m, rx = 5.0f / m + 14.0f / div, k0 = 0.5f * (1 - sstep(0, 80, (float)s->agl));
-        for (j = (int)ys; j < (int)ys + 5 / div + 1; j++) for (i = (int)(X - rx); i <= (int)(X + rx); i++) {
+        float ys = Y + (float)s->agl / m, rx = 5.0f / mx + 14.0f / fx, k0 = 0.5f * (1 - sstep(0, 80, (float)s->agl));
+        for (j = (int)ys; j < (int)ys + (int)(5 / fy) + 1; j++) for (i = (int)(X - rx); i <= (int)(X + rx); i++) {
             float d = (i + 0.5f - X) / rx;
             uint8_t *p;
             if (i < 0 || i >= W || j < 0 || j >= H) continue;
