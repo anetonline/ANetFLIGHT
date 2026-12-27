@@ -9,8 +9,6 @@
 
 
 
-
-
 # ANetFLIGHT 1.1.1
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
