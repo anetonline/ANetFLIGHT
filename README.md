@@ -134,5 +134,12 @@ Windows, FreeBSD and macOS.
 Quick local try: `./anetflight -L` (Windows: `anetflight.exe -L`) in an
 80x24 or larger terminal.
 
+## License
+
+ANetFLIGHT is released under the MIT license, copyright (c) 2026 Jerry Reed
+(StingRay): see [LICENSE](LICENSE).
+
+The third-party code in `third_party/` keeps its own licenses.
+
 ANetFLIGHT uses OpenDoors (https://github.com/RealDeuce/OpenDoors); see
 `docs/OPENDOORS-LICENSE.txt` in the release archives.
