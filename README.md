@@ -9,7 +9,7 @@
 
 
 
-# ANetFLIGHT 1.1.1
+# ANetFLIGHT 1.1.2
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -41,6 +41,12 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.1.2
+
+- A line that paused for a second lost the rest of what was on its way: HD could
+  switch itself off after a minute of waiting, or the screen was left garbled.
+  Now the door waits for the line and carries on.
 
 ## What's new in 1.1.1
 

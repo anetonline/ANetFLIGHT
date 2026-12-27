@@ -4,7 +4,7 @@
 # directory is missing is skipped.  Usage: util/make_release.sh [version]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VER="${1:-1.1.1}"
+VER="${1:-1.1.2}"
 NAME="anetflight_v$VER"
 REL="releases/$NAME"
 rm -rf "$REL"
@@ -18,7 +18,7 @@ package() {
     cp "$dir/$bin" "$out/"
     if [ "$strip" != - ] && command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
     cp docs/*.md "$out/docs/"
-    cp README.md FILE_ID.DIZ "$out/"
+    cp README.md FILE_ID.DIZ LICENSE "$out/"
     cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
     cp third_party/jxl_tiny/LICENSE "$out/docs/JXL-TINY-LICENSE.txt"
     cp third_party/jxl_tiny/HIGHWAY-LICENSE "$out/docs/HIGHWAY-LICENSE.txt"
@@ -39,10 +39,11 @@ package freebsd-x64      build-freebsd anetflight  -                           t
 package macos            build-macos  anetflight   -                           tar.gz
 
 # source: everything needed to build, nothing generated (always under anetflight/)
-BASE="$(basename "$PWD")"
 SRC=anetflight
-( cd .. && { [ "$BASE" = "$SRC" ] || ln -sfn "$BASE" "$SRC"; } && \
-  zip -qr "$OLDPWD/$REL/${NAME}_source.zip" "$SRC" \
-    -x "$SRC/build*" "$SRC/releases/*" "$SRC/data/*" "$SRC/hub/*" "$SRC/dev-history/*" "*.cfg" "*/.git/*" "*/__pycache__/*" "$SRC/third_party/OpenDoors/build/*"; \
-  rc=$?; [ "$BASE" = "$SRC" ] || rm -f "$SRC"; exit $rc )
+LINK="$(mktemp -d)"
+trap 'rm -rf "$LINK"' EXIT
+ln -s "$PWD" "$LINK/$SRC"
+( OUT="$PWD/$REL/${NAME}_source.zip"; cd "$LINK" && \
+  zip -qr "$OUT" "$SRC" \
+    -x "$SRC/build*" "$SRC/releases/*" "$SRC/data/*" "$SRC/hub/*" "$SRC/dev-history/*" "$SRC/from-pc/*" "*.cfg" "*/.git/*" "*/__pycache__/*" "$SRC/third_party/OpenDoors/build/*" )
 echo "packaged $REL/${NAME}_source.zip"

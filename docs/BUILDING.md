@@ -2,19 +2,23 @@
 
 ANetFLIGHT is C99 with CMake, plus a small C++ JPEG XL encoder for the HD
 view (`third_party/jxl_tiny`, see its `README.anetflight`). OpenDoors is vendored in
-`third_party/OpenDoors` (an unmodified copy of
+`third_party/OpenDoors` (a copy of
 https://github.com/RealDeuce/OpenDoors, commit `bdf152b`, 6.4.0 and later)
 and built as part of the project. Earlier versions patched OpenDoors so
 Enter worked with one press over telnet; OpenDoors now does that itself.
 
+One fix is applied to it: `patches/opendoors-send-stall.patch`, so a line that
+pauses for a second doesn't lose output. Apply it with `git apply` if you swap in
+a fresh OpenDoors.
+
 ## Everything at once (from Linux)
 
     util/build_all.sh
-    util/make_release.sh 1.1.1
+    util/make_release.sh 1.1.2
 
 `build_all.sh` builds the four release targets below (skipping any whose
 compiler isn't installed); `make_release.sh` strips and packages them, with
-the docs, into `releases/anetflight_v1.1.1/`, plus a source archive.
+the docs, into `releases/anetflight_v1.1.2/`, plus a source archive.
 
 Compilers used, each with its C++ twin (`g++`): `gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`,
 `i686-w64-mingw32-gcc` (Debian/Ubuntu packages `gcc`,
