@@ -62,6 +62,7 @@ typedef struct {
     int cache_replies;
     int cpr;                           /* cursor position reports received (a count) */
     int midi;                          /* Q;midi: 1 this session can play MIDI */
+    int pads;                          /* it can report gamepads (pad.h) */
     int sndfile, flac, wav;            /* Q;libsndfile and its formats: 1 yes */
     int audio_chan, audio_state, audio_events;   /* the last audio channel report, and a count */
 } TermCaps;

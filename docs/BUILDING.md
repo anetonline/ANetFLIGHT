@@ -14,11 +14,11 @@ a fresh OpenDoors.
 ## Everything at once (from Linux)
 
     util/build_all.sh
-    util/make_release.sh 1.1.3
+    util/make_release.sh 1.2.0
 
 `build_all.sh` builds the four release targets below (skipping any whose
 compiler isn't installed); `make_release.sh` strips and packages them, with
-the docs, into `releases/anetflight_v1.1.3/`, plus a source archive.
+the docs, into `releases/anetflight_v1.2.0/`, plus a source archive.
 
 Compilers used, each with its C++ twin (`g++`): `gcc`, `aarch64-linux-gnu-gcc`, `x86_64-w64-mingw32-gcc`,
 `i686-w64-mingw32-gcc` (Debian/Ubuntu packages `gcc`,
@@ -104,6 +104,7 @@ has the autopilot fly First Hop.
 | `src/ibbs.c` | InterBBS: score outbox, cached boards, `--enroll` / `--sync` (curl on Linux, WinHTTP on Windows), HMAC signing |
 | `src/sha256.h` | SHA-256 / HMAC-SHA-256 (from PUMPKO) |
 | `src/term.c` | screen buffer, changed-cells-only output (16, 256 or 24-bit), terminal replies, keyboard input, timing, the HD paste layer |
+| `src/pad.c` | gamepads and joysticks, as SyncTERM reports them |
 | `src/caps.c` | asking the terminal what it is; the display setting; sending and loading the HD art |
 | `src/pal.c` | color helpers |
 | `src/snd.c` | sound: effects, the engine, wind, tires, the stall horn, music (SyncTERM audio APCs) |

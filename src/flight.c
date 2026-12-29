@@ -4,6 +4,7 @@
 #include "view.h"
 #include "gfx.h"
 #include "term.h"
+#include "pad.h"
 #include "caps.h"
 #include "hd.h"
 #include "snd.h"
@@ -188,6 +189,7 @@ typedef struct {
     /* the test autopilot */
     int ap_on, ap_est, ap_end_locked, ap_climb, ap_dead_go;
     uint64_t last_key;
+    int pad_bank;                          /* the gamepad's stick is holding the bank */
     RunwayEnd ap_end;
 } Flight;
 
@@ -255,7 +257,9 @@ static void panel_bottom(Flight *f, int y)
         else if (f->msg_t > 0 && f->msg[0]) scr_center(y, f->msg, ATTR(f->msg_c, BLACK));
     }
     y++;                                              /* the keys */
-    scr_put(2, y, s->on_ground ? "Arrows steer/pitch  A/Z power  F/R flaps  B brakes  V view  P pause  Q quit"
+    scr_put(2, y, s->on_ground ? pad_present() ? "Gamepad: stick steers/pitches  triggers power  LB/RB flaps  A brakes  Y view"
+                               : "Arrows steer/pitch  A/Z power  F/R flaps  B brakes  V view  P pause  Q quit"
+                               : pad_present() ? "Gamepad: stick flies  triggers power  LB/RB flaps  B gear  Y view  START pause"
                                : "Arrows fly  SPC level  A/Z power  F/R flaps  G gear  V view  T time  P pause",
             ATTR(DGRAY, BLACK));
 }
@@ -605,9 +609,12 @@ static int ask(const char *q)
     scr_fill(20, 8, 40, 5, ' ', ATTR(WHITE, BLUE));
     scr_box(20, 8, 40, 5, ATTR(WHITE, BLUE), NULL);
     scr_center(10, q, ATTR(YELLOW, BLUE));
+    if (pad_present()) scr_center(11, "(A: yes   B: no)", ATTR(LCYAN, BLUE));
     scr_flush();
     for (;;) {
-        int k = term_key(1000);
+        int k, was = pad_mode(PAD_ASK);
+        k = term_key(1000);
+        pad_mode(was);
         if (!term_online()) return 1;
         if (k == 'Y') return 1;
         if (k == 'N' || k == KEY_ESC || k == KEY_ENTER || k == 'Q') { scr_invalidate(); return 0; }
@@ -624,6 +631,33 @@ static const char *test_env(const char *name)
     (void)name;
     return NULL;
 #endif
+}
+
+/* the gamepad's buttons in the air */
+static const PadKey PAD_KEYS[] = {
+    { PAD_A, 'B' }, { PAD_B, 'G' }, { PAD_X, ' ' }, { PAD_Y, 'V' }, { PAD_LB, 'R' }, { PAD_RB, 'F' },
+    { PAD_L3, 'H' }, { PAD_R3, 'T' }, { PAD_START, 'P' }, { PAD_SELECT, 'Q' }, { 0, 0 }
+};
+
+/* The stick banks as far as it is pushed and levels the wings when let go;
+ * pulling it back raises the nose, pushing it lowers it.  The triggers move
+ * the throttle: right for more, left for less. */
+static void read_pad(Flight *f)
+{
+    Sim *s = &f->s;
+    double dt = FRAME_MS / 1000.0, x = pad_x(), y = pad_y(), t = pad_right() - pad_left();
+    if (pad_busy()) f->last_key = term_now();
+    if (s->on_ground) {
+        if (x != 0 && s->gs > 0.5) s->hdg += x * 15 * DEG * dt;
+        f->pad_bank = 0;
+    } else if (x != 0) { s->phi_t = x * (0.4 + 0.6 * fabs(x)) * 60 * DEG; f->pad_bank = 1; }     /* gentle near the middle */
+    else if (f->pad_bank) { s->phi_t = 0; f->pad_bank = 0; }
+    if (y != 0) {
+        double nose = (f->p->invert ? -y : y) * fabs(y);
+        s->theta_t += nose * 9 * DEG * dt;
+        if (s->on_ground && s->theta_t < 0) s->theta_t = 0;
+    }
+    if (t != 0) s->thr = clampd(s->thr + t * 0.7 * dt, 0, 1);
 }
 
 static int read_keys(Flight *f)
@@ -686,7 +720,9 @@ static int read_keys(Flight *f)
                 scr_box(25, 8, 30, 5, ATTR(WHITE, BLUE), NULL);
                 scr_center(10, "Paused - any key", ATTR(YELLOW, BLUE));
                 scr_flush();
+                pad_mode(PAD_MENU);
                 while (term_online() && term_key(1000) == KEY_NONE) ;
+                pad_mode(PAD_PLAY);
                 scr_invalidate();
                 break;
             case 'Q': case KEY_ESC:
@@ -695,6 +731,7 @@ static int read_keys(Flight *f)
                 break;
         }
     }
+    read_pad(f);
     return 0;
 }
 
@@ -746,11 +783,13 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
     p->flights++;
     pilot_save(p);
     if (m->air) say(f, "You have control.", LGREEN, 3);
-    else say(f, "Cleared for takeoff. Full power: press A.", LGREEN, 4);
+    else say(f, pad_present() ? "Cleared for takeoff. Full power: hold the right trigger." : "Cleared for takeoff. Full power: press A.", LGREEN, 4);
     scr_clear(ATTR(GRAY, BLACK));
     snd_music(MUS_CRUISE);
     snd_music_volume(45);                              /* under the engine */
     next = term_now();
+    pad_play_keys(PAD_KEYS);
+    pad_mode(PAD_PLAY);
 
     for (;;) {
         Sim *s = &f->s;
@@ -853,6 +892,7 @@ int fly(const Mission *m, const char *title, int free_flight, Pilot *p, FlightRe
         if (!fast) frame_wait(&next);
         if (fast && s->t > 1800) { r->outcome = OUT_QUIT; break; }
     }
+    pad_mode(PAD_MENU);
     snd_flight_off();
     snd_music_volume(100);
     if (lf) {

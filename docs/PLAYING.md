@@ -25,6 +25,24 @@ until you change it.
 Up arrow lowers the nose, like pushing a stick. If you'd rather have it the
 other way round, swap it under **Options** on the title screen.
 
+### With a gamepad
+
+Plug in a gamepad or a joystick (it takes the newest SyncTERM 2.0). It works
+in the menus too: A chooses, B goes back.
+
+| Gamepad | |
+|---|---|
+| Left stick, left / right | bank as far as you push it; let go and the wings level |
+| Left stick, back / forward | nose up / nose down (Options swaps it) |
+| Right / left trigger | more power / less power |
+| RB / LB | flaps down / flaps up |
+| A | brakes |
+| B | gear |
+| X | wings level |
+| Y | cockpit or side view |
+| Press the right / left stick | speed up time / flight-path marker |
+| Start, Back | pause, abandon the flight |
+
 ## How an airplane flies
 
 - **Pitch sets your speed.** Nose down and you speed up; nose up and you

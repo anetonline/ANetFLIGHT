@@ -5,6 +5,7 @@
  * the physics sim.c, the pictures view.c, the world world.c. */
 #include "OpenDoor.h"
 #include "term.h"
+#include "pad.h"
 #include "gfx.h"
 #include "world.h"
 #include "sim.h"
@@ -316,7 +317,7 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
         int k;
         for (k = 0; h[k] && k < 39; k++) up[k] = (char)((h[k] >= 'a' && h[k] <= 'z') ? h[k] - 32 : h[k]);
         up[k] = 0;
-        if (gfx_text_w2(up, 1) <= PX_W) gfx_text_center2(0, up, 1, 2, c, BLACK);
+        if (gfx_text_w2(up, 1) <= PX_W) gfx_text_center2(0, up, 1, 1, c, BLACK);   /* 7 pixels tall: only 8 are shown below */
         else big_fallback = up, big_attr = ATTR(c, BLACK);
     }
     {
@@ -713,6 +714,7 @@ static const char *const HELP[] = {
     "  \x02" "B\x03 brakes on/off   \x02V\x03 cockpit or side view   \x02H\x03 flight-path marker",
     "  \x02T\x03 speed up time in the cruise   \x02P\x03 pause   \x02Q\x03 abandon the flight",
     "  \x02" "C\x03 change the display: 16, 256, 24-bit color or HD (also on the title)",
+    "  \x02Gamepad\x03 (SyncTERM 2.0): stick flies, triggers power, LB/RB flaps, A brakes",
     "",
     "Pitch controls the airspeed: nose down to go faster, up to slow down.",
     "Power controls climbing: more power climbs, less descends. Too slow,",
@@ -943,6 +945,7 @@ static void before_exit(void)
 {
     if (g_have_pilot) pilot_save(&g_pilot);
     ibbs_spawn_sync();
+    pad_stop();
     snd_stop();
     caps_stop();
     term_shutdown();
@@ -999,6 +1002,7 @@ int main(int argc, char *argv[])
     term_init();
     caps_detect();
     caps_start();
+    pad_start();
     caps_set_color(g_pilot.colors);
     g_snd.sound = g_pilot.sound; g_snd.engine = g_pilot.engine; g_snd.music = g_pilot.music;
     snd_start();

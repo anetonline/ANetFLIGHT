@@ -8,7 +8,7 @@
 
 
 
-# ANetFLIGHT 1.1.3
+# ANetFLIGHT 1.2.0
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -40,6 +40,15 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.2.0
+
+- **Gamepads and joysticks**, in the newest SyncTERM 2.0: the stick banks and
+  pitches the airplane as far as you push it, the triggers are the throttle.
+  Menus work with one too. The keyboard is as it was, and terminals without gamepads
+  notice nothing. Thanks to Deuce, SyncTERM's author, for the suggestion.
+- The big word after a flight, such as CRASHED, was cut in half. Now you can
+  read it.
 
 ## What's new in 1.1.3
 
