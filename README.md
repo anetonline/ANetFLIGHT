@@ -8,7 +8,7 @@
 
 
 
-# ANetFLIGHT 1.1.2
+# ANetFLIGHT 1.1.3
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -40,6 +40,12 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.1.3
+
+- **Synchronet sysops can install it with one command**: the package now has an
+  `install-xtrn.ini`. See [the install guide](docs/INSTALL.md). Thanks to Rob Swindell for
+  suggesting it.
 
 ## What's new in 1.1.2
 

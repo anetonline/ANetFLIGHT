@@ -4,7 +4,7 @@
 # directory is missing is skipped.  Usage: util/make_release.sh [version]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VER="${1:-1.1.2}"
+VER="${1:-1.1.3}"
 NAME="anetflight_v$VER"
 REL="releases/$NAME"
 rm -rf "$REL"
@@ -18,7 +18,7 @@ package() {
     cp "$dir/$bin" "$out/"
     if [ "$strip" != - ] && command -v "$strip" >/dev/null 2>&1; then "$strip" "$out/$bin"; fi
     cp docs/*.md "$out/docs/"
-    cp README.md FILE_ID.DIZ LICENSE "$out/"
+    cp README.md install-xtrn.ini FILE_ID.DIZ LICENSE "$out/"
     cp third_party/OpenDoors/LICENSE "$out/docs/OPENDOORS-LICENSE.txt"
     cp third_party/jxl_tiny/LICENSE "$out/docs/JXL-TINY-LICENSE.txt"
     cp third_party/jxl_tiny/HIGHWAY-LICENSE "$out/docs/HIGHWAY-LICENSE.txt"
