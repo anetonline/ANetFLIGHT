@@ -7,7 +7,7 @@
 <img width="1336" height="974" alt="image" src="https://github.com/user-attachments/assets/6a92ee3a-cdb9-4a6d-b4e0-e0b7ed46ef96" />
 
 
-# ANetFLIGHT 1.2.0
+# ANetFLIGHT 1.2.1
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -39,6 +39,15 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.2.1
+
+- **Windows:** faster for callers. The game no longer draws everything a second time
+  in the window on the BBS computer, so that window stays blank during a call.
+- If the BBS gave the caller's speed as 0 in DOOR32.SYS, the game ran on the BBS
+  computer's own screen and the caller saw nothing. It now goes to the caller.
+- Gamepad buttons are named on the screen only while you use the gamepad. Before,
+  having one plugged in was enough. Thanks to Deuce, SyncTERM's author, for the report.
 
 ## What's new in 1.2.0
 

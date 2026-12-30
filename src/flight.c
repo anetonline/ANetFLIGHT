@@ -606,16 +606,19 @@ static void headline(FlightResult *r)
 /* ------------------------------------------------------------------ */
 static int ask(const char *q)
 {
+    int pad = pad_present();
     scr_fill(20, 8, 40, 5, ' ', ATTR(WHITE, BLUE));
     scr_box(20, 8, 40, 5, ATTR(WHITE, BLUE), NULL);
     scr_center(10, q, ATTR(YELLOW, BLUE));
-    if (pad_present()) scr_center(11, "(A: yes   B: no)", ATTR(LCYAN, BLUE));
+    if (pad) scr_center(11, "(A: yes   B: no)", ATTR(LCYAN, BLUE));
     scr_flush();
     for (;;) {
         int k, was = pad_mode(PAD_ASK);
         k = term_key(1000);
         pad_mode(was);
         if (!term_online()) return 1;
+        if (pad && k == 'A') k = 'Y';                /* the button's letter, typed */
+        if (pad && k == 'B') k = 'N';
         if (k == 'Y') return 1;
         if (k == 'N' || k == KEY_ESC || k == KEY_ENTER || k == 'Q') { scr_invalidate(); return 0; }
     }
