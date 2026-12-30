@@ -79,10 +79,12 @@ anetflight: {
         cmd: /path/to/anetflight/anetflight
         args: [ "-D", "{dropFilePath}" ]
         cwd: /path/to/anetflight
-        io: socket
+        io: stdio
     }
 }
 ```
+
+It has to be `io: stdio`: with `io: socket`, callers see a blank screen.
 
 ### Other BBS software
 
