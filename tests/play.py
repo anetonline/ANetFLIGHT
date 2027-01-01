@@ -12,6 +12,7 @@ program is run as a prefix: tests/play.py arch -x86_64 ./anetflight"""
 import atexit, base64, os, re, select, shutil, socket, subprocess, sys, tempfile, time
 
 APC, ST = b"\x1b_SyncTERM:", b"\x1b\\"
+REV, VER = (b"1;333", b"RGTERM v1.17 (Linux)") if os.environ.get("PLAY_AS") == "rgterm" else (b"1;332", b"SyncTERM 1.10a") if os.environ.get("PLAY_AS") == "1.10" else (b"2;0", b"SyncTERM 2.0")      # who answers
 
 
 class Call:
@@ -52,15 +53,18 @@ class Call:
             elif not self.hd:
                 continue
             elif end == b"c" and pre == b"":
-                out += b"\x1b[=67;84;101;114;109;2;0c"
+                out += b"\x1b[=67;84;101;114;109;%sc" % REV
             elif end == b"c" and pre == b"<":
                 out += b"\x1b[<0;1;2;3;4;6;7c"
+            elif end == b"n" and pre == b"=" and arg == b"3":
+                out += b"\x1b[=3;%d;%dn" % (self.hd[1], self.hd[0])
             elif end == b"t" and arg == b"16":
-                out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
+                if VER != b"SyncTERM 1.10a":               # it has no answer to this one
+                    out += b"\x1b[6;%d;%dt" % (self.hd[1], self.hd[0])
             elif apc and apc.startswith(b"SyncTERM:"):
                 part = apc.split(b";")
                 if apc == b"SyncTERM:VER":
-                    out += APC + b"VER;SyncTERM 2.0" + ST
+                    out += APC + b"VER;" + VER + ST
                 elif apc == b"SyncTERM:Q;JXL":
                     out += b"\x1b[=1;1-n"
                 elif part[0] == b"SyncTERM:C" and part[1] == b"L":
@@ -176,7 +180,7 @@ else:
     if b"\x1b_" in c.raw:
         c.fail("sent SyncTERM codes to a plain terminal")
     c.hang_up()
-    for cell in ((8, 16), (9, 16), (8, 14), (8, 8)):
+    for cell in () if VER == b"SyncTERM 1.10a" else ((8, 16), (9, 16), (8, 14), (8, 8)):      # there HD is only for who picks it
         print("HD, %dx%d characters" % cell)
         c = Call(cmd, hd=cell)
         c.take_off()
@@ -186,6 +190,28 @@ else:
         if b"LoadPBM" not in c.raw or re.search(rb"SyncTERM:P;Paste(?:(?!MBUF)[^\x1b])*\x1b", c.raw):
             c.fail("a sprite pasted without the mask: SyncTERM ignores a JXL's alpha")
         c.hang_up()
+    print("the same player on two nodes")
+    def kept():
+        d = os.path.join(home, "data", "pilots")
+        return {f: open(os.path.join(d, f)).read() for f in os.listdir(d) if f.endswith(".txt")}
+    a = Call(cmd)
+    a.until("issions", 30, "the first call")
+    b = Call(cmd)
+    b.until("issions", 30, "the second call")
+    b.key(b"O")
+    b.until("Your terminal", 10, "changes an option")
+    b.key(b"s")
+    time.sleep(1)
+    b.key(b"q")
+    b.until("issions", 10, "and keeps it")
+    now = kept()
+    a.key(b"O")
+    a.until("You came in again", 10, "the first one is told")
+    a.hang_up()
+    if kept() != now:
+        sys.exit("FAILED: the old session wrote over the new one")
+    print("  ok: the old session wrote nothing")
+    b.hang_up()
     print("a screen mode without HD")
     c = Call(cmd, hd=(16, 16))
     c.until("issions", 30, "title and menu")

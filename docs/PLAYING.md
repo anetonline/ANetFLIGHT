@@ -87,7 +87,7 @@ turn.
 
 ### The HD panel
 
-On SyncTERM 2.0 in HD the panel is a row of real gauges, with the exact
+In HD the panel is a row of real gauges, with the exact
 numbers in a read-out beside them:
 
 | Gauge | |
@@ -109,8 +109,8 @@ it can do.
   coast is drawn in full color: a patchwork of fields with hedgerows, forest,
   towns with red and slate roofs, sunlit and shaded hillsides, a sky that
   deepens overhead with the sun in it, soft-edged clouds, and haze that
-  fades the distance instead of a hard wall. **HD** (SyncTERM 2.0
-  running in a window) adds the cowling ahead of you, the
+  fades the distance instead of a hard wall. **HD** (SyncTERM 1.10a
+  or newer running in a window, or RGTerm) adds the cowling ahead of you, the
   gauges, the aircraft in detail in the side view and the briefing, and a
   few more touches. The first time, the art is sent once (about 400 KB) and
   SyncTERM keeps it. *Auto* uses the most your terminal says it can show.
@@ -238,3 +238,8 @@ counts.
 
 Pick any runway end, a weather preset and an unlocked airplane, and fly
 wherever you like. Landings are graded, but nothing goes on the boards.
+
+## HD in SyncTERM 1.10
+
+In SyncTERM 1.10 moving pictures flicker in HD, so Auto stays with 24-bit color
+there. You can still pick HD yourself. SyncTERM 2.0 and RGTerm show it smoothly.

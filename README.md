@@ -7,7 +7,7 @@
 <img width="1336" height="974" alt="image" src="https://github.com/user-attachments/assets/6a92ee3a-cdb9-4a6d-b4e0-e0b7ed46ef96" />
 
 
-# ANetFLIGHT 1.2.1
+# ANetFLIGHT 1.2.2
 
 A flight simulator door game for BBS systems, by StingRay of A-Net Online BBS.
 
@@ -24,7 +24,7 @@ Windows, FreeBSD and macOS.
   coastline, clouds, fog, rain, runway lights and a PAPI; or from the
   side, with the glide path drawn in for you. Both are drawn in CP437
   half-blocks at 12.5 frames a second, in 16, 256 or 24-bit color, and in
-  **HD** on SyncTERM 2.0: the view as a real picture, a panel of
+  **HD** on SyncTERM 1.10a or newer and RGTerm: the view as a real picture, a panel of
   real gauges, the cowling ahead of you, and the aircraft in detail.
 - **Sound** on SyncTERM: the engine, wind, tires, flaps, gear, the stall
   horn, and three original pieces of music.
@@ -39,6 +39,17 @@ Windows, FreeBSD and macOS.
 - **Free Flight** from any runway in any weather, just for fun.
 - **Leaderboards** for every mission, the daily and career, plus
   InterBBS boards through the A-Net Score Hub.
+
+## What's new in 1.2.2
+
+- HD now works in RGTerm too. In SyncTERM 1.10a you can turn it on yourself; Auto
+  stays with 24-bit color there, because moving pictures flicker in HD. SyncTERM 2.0
+  is as it was.
+- A Daily Challenge flown past midnight (UTC) counts for the day it began.
+- Fixes for a player who is on two nodes at once: the newest call carries on, and the
+  older one says so and stops. Nobody gets locked out.
+- On a slow line a caller no longer misses out on HD, sound and music because the
+  terminal's answer came late.
 
 ## What's new in 1.2.1
 
@@ -93,7 +104,7 @@ Windows, FreeBSD and macOS.
   sun in it, soft clouds with gray bases, and haze that fades the distance
   instead of a wall of fog. The side view and the title are in color too.
   The 16-color look is unchanged.
-- **HD scenery** on SyncTERM 2.0: outside, every screen pixel is drawn, not
+- **HD scenery** on SyncTERM 1.10a or newer and RGTerm: outside, every screen pixel is drawn, not
   half a character. Hedgerows, crops, woods, villages, surf, marked and
   numbered runways, hills in sun and shade, and proper clouds.
 - **FreeBSD and macOS versions.**
@@ -101,7 +112,7 @@ Windows, FreeBSD and macOS.
 - The PAPI and the threshold lights showed for the wrong end of the runway:
   on the right, and red on a perfect approach. They are now on the left,
   two white and two red on the glide path, with a green threshold.
-- **HD** on SyncTERM 2.0: the panel becomes a row of real gauges -
+- **HD** on SyncTERM 1.10a or newer and RGTerm: the panel becomes a row of real gauges -
   airspeed with your aircraft's own arcs, attitude, altimeter, climb, a
   compass that points to your runway, the approach needles and RPM - with
   the exact numbers beside them. A painted cowling sits ahead of you in
@@ -114,7 +125,7 @@ Windows, FreeBSD and macOS.
   gear motors, the stall horn, warning beeps, a cough when the engine
   quits, and the crash. Elsewhere on SyncTERM, synthesized stand-ins, or
   beeps on old versions. All made from scratch.
-- **Music** on SyncTERM 2.0: three original pieces - "Saltwind" for the
+- **Music** on SyncTERM 2.0 and RGTerm: three original pieces - "Saltwind" for the
   menus, "Over the Bay" playing quietly under the engine, and "Wheels Down"
   for a good landing - looping without a gap.
 - **Options** (O; Settings is now part of it): colors, sound, engine,

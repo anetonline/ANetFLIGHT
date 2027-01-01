@@ -3,6 +3,7 @@
  * Every file is rewritten through a temporary copy and renamed into place,
  * so a dropped caller or a second node never leaves half a file. */
 #include "pilot.h"
+#include "seat.h"
 #include "sim.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +69,7 @@ void pilot_load(const char *name, Pilot *p)
     p->sound = p->engine = p->music = 1;
     ensure_dirs();
     pilot_path(name, path, sizeof path);
+    seat_take(path);
     f = fopen(path, "r");
     if (!f) return;
     while (fgets(line, sizeof line, f)) {
@@ -107,6 +109,7 @@ void pilot_save(const Pilot *p)
     char path[64], tmp[80];
     FILE *f;
     int m;
+    if (!seat_mine()) return;
     ensure_dirs();
     pilot_path(p->name, path, sizeof path);
     f = open_tmp(path, tmp, sizeof tmp);

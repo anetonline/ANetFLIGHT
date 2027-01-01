@@ -38,7 +38,7 @@ else()
     set(OPENDOORS_LINK_TARGET OpenDoors::Static)
 endif()
 
-add_executable(anetflight src/main.c src/term.c src/pad.c src/caps.c src/pal.c src/hd_data.c src/snd.c src/sfx_data.c src/music_data.c src/gfx.c src/world.c src/sim.c src/view.c src/scene.c src/pic.cc src/flight.c src/pilot.c src/ibbs.c)
+add_executable(anetflight src/main.c src/seat.c src/term.c src/pad.c src/caps.c src/pal.c src/hd_data.c src/snd.c src/sfx_data.c src/music_data.c src/gfx.c src/world.c src/sim.c src/view.c src/scene.c src/pic.cc src/flight.c src/pilot.c src/ibbs.c)
 target_compile_options(anetflight PRIVATE -Wall -Wextra)
 set_source_files_properties(src/scene.c PROPERTIES COMPILE_OPTIONS "-O3;-fno-math-errno;-fno-trapping-math")
 if(ANF_TESTING)

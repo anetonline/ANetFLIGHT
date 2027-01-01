@@ -11,6 +11,7 @@
 #include "sim.h"
 #include "view.h"
 #include "pilot.h"
+#include "seat.h"
 #include "flight.h"
 #include "ibbs.h"
 #include "caps.h"
@@ -401,19 +402,19 @@ static void show_result(const char *title, const FlightResult *r, long best_befo
 }
 
 /* records a mission or daily result; returns the board rank */
-static int record(int mission, int daily, const FlightResult *r)
+static int record(int mission, long daily, const FlightResult *r)      /* daily: the day it was for, or 0 */
 {
     char key[40];
     int rank = 0;
-    if (r->score <= 0) return 0;
+    if (r->score <= 0 || !seat_mine()) return 0;           /* title_loop says so */
     if (daily) {
-        long d = today();
+        long d = daily;
         board_key_daily(d, key, sizeof key);
         rank = board_submit(key, g_pilot.name, r->score);
         if (g_pilot.daily_day != d) { g_pilot.daily_day = d; g_pilot.daily_best = 0; }
         if (r->score > g_pilot.daily_best) {
             g_pilot.daily_best = r->score;
-            ibbs_queue(g_pilot.name, r->score, IBBS_DAILY);
+            if (d == today()) ibbs_queue(g_pilot.name, r->score, IBBS_DAILY);      /* landed after midnight: that day's hub board is closed */
         }
     } else {
         board_key_mission(mission, key, sizeof key);
@@ -470,14 +471,15 @@ static void fly_mission(int mi, int daily)
     FlightResult r;
     long best_before, career_before = g_pilot.career;
     int rank = 0;
-    if (daily) mission_daily(today(), &m, title, sizeof title);
+    long day = daily ? today() : 0;                        /* past midnight it's still that day's flight */
+    if (daily) mission_daily(day, &m, title, sizeof title);
     else { m = g_missions[mi]; snprintf(title, sizeof title, "Mission %d: %s", mi + 1, m.name); }
     if (!briefing(&m, title)) return;
-    best_before = daily ? (g_pilot.daily_day == today() ? g_pilot.daily_best : 0) : g_pilot.best[mi];
+    best_before = daily ? (g_pilot.daily_day == day ? g_pilot.daily_best : 0) : g_pilot.best[mi];
     fly(&m, title, 0, &g_pilot, &r);
     if (r.outcome == OUT_HANGUP || !term_online()) return;
     if (r.outcome == OUT_QUIT) return;
-    rank = record(mi, daily, &r);
+    rank = record(mi, day, &r);
     show_result(title, &r, best_before, career_before, rank, 1);
 }
 
@@ -809,7 +811,7 @@ static void options(void)
         key_label(5, 13, "[F]light-path marker", 0);
         scr_put(27, 13, g_pilot.hud ? "ON" : "OFF", ATTR(WHITE, BLACK));
         scr_put(5, 16, "Colors: Auto uses the most your terminal says it can show. 256 and", ATTR(DGRAY, BLACK));
-        scr_put(5, 17, "24-bit give a real sky, sunsets and haze; HD (SyncTERM 2.0) adds the", ATTR(DGRAY, BLACK));
+        scr_put(5, 17, "24-bit give a real sky, sunsets and haze; HD (SyncTERM 1.10+) adds the", ATTR(DGRAY, BLACK));
         scr_put(5, 18, "cockpit, a panel of real gauges, and the aircraft in detail.", ATTR(DGRAY, BLACK));
         scr_put(5, 19, "C changes the display on the title screen and in flight too.", ATTR(DGRAY, BLACK));
         scr_put(5, 21, "On a slow connection, 16 colors sends the least.", ATTR(DGRAY, BLACK));
@@ -893,12 +895,25 @@ static void draw_title(int sel, double t)
     s_title_note = NULL;
 }
 
+/* this caller came in again and the newer session has the progress: 1, and this one is over */
+static int elsewhere(void)
+{
+    if (seat_mine()) return 0;
+    frame("On another node");
+    scr_center(10, "You came in again, so this visit ends here.", ATTR(YELLOW, BLACK));
+    scr_center(12, "Nothing is lost: go on in your newer call.", ATTR(GRAY, BLACK));
+    footer("Any key");
+    scr_flush();
+    (void)wait_key(15000);
+    return 1;
+}
 static void title_loop(void)
 {
     int sel = 0;
     double t = 0;
     for (;;) {
         int k, i, pick = -1;
+        if (elsewhere()) return;
         snd_music(MUS_TITLE);
         draw_title(sel, t);
         scr_flush();
@@ -921,6 +936,7 @@ static void title_loop(void)
         else for (i = 0; i < M_COUNT; i++) if (k == MENU_KEYS[i]) pick = i;
         if (pick < 0) continue;
         sel = pick;
+        if (pick != M_QUIT && elsewhere()) return;
         switch (pick) {
             case M_MISSIONS: missions_menu(); break;
             case M_DAILY:    daily_menu(); break;
